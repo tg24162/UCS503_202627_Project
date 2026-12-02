@@ -1,0 +1,9 @@
+expo.modules.receiptocr.receipt-ocr-pngs-0 C:\Users\LEGION\OneDrive\Desktop\se\PrudenceMoney\modules\receipt-ocr\android\build\generated\res\pngs\release
+expo.modules.receiptocr.receipt-ocr-updated_navigation_xml-1 C:\Users\LEGION\OneDrive\Desktop\se\PrudenceMoney\modules\receipt-ocr\android\build\generated\updated_navigation_xml\release
+expo.modules.receiptocr.receipt-ocr-mergeReleaseResources-2 C:\Users\LEGION\OneDrive\Desktop\se\PrudenceMoney\modules\receipt-ocr\android\build\intermediates\incremental\release\mergeReleaseResources\merged.dir
+expo.modules.receiptocr.receipt-ocr-mergeReleaseResources-3 C:\Users\LEGION\OneDrive\Desktop\se\PrudenceMoney\modules\receipt-ocr\android\build\intermediates\incremental\release\mergeReleaseResources\stripped.dir
+expo.modules.receiptocr.receipt-ocr-release-4 C:\Users\LEGION\OneDrive\Desktop\se\PrudenceMoney\modules\receipt-ocr\android\build\intermediates\merged_res\release\mergeReleaseResources
+expo.modules.receiptocr.receipt-ocr-release-5 C:\Users\LEGION\OneDrive\Desktop\se\PrudenceMoney\modules\receipt-ocr\android\build\intermediates\packaged_res\release\packageReleaseResources
+expo.modules.receiptocr.receipt-ocr-main-6 C:\Users\LEGION\OneDrive\Desktop\se\PrudenceMoney\modules\receipt-ocr\android\src\main\res
+expo.modules.receiptocr.receipt-ocr-release-7 C:\Users\LEGION\OneDrive\Desktop\se\PrudenceMoney\modules\receipt-ocr\android\src\release\res
+gradleHome-0 C:\Users\LEGION\.gradle

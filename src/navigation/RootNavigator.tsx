@@ -1,0 +1,121 @@
+import { Feather } from '@expo/vector-icons';
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { DarkTheme, DefaultTheme, NavigationContainer, type Theme as NavTheme } from '@react-navigation/native';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { StatusBar } from 'expo-status-bar';
+import React, { useMemo } from 'react';
+import { t } from '../i18n';
+import { AnalyticsScreen } from '../screens/analytics/AnalyticsScreen';
+import { ForgotPasswordScreen } from '../screens/auth/ForgotPasswordScreen';
+import { LoginScreen } from '../screens/auth/LoginScreen';
+import { RecoveryCodeScreen } from '../screens/auth/RecoveryCodeScreen';
+import { SignUpScreen } from '../screens/auth/SignUpScreen';
+import { AddExpenseScreen } from '../screens/expenses/AddExpenseScreen';
+import { TransactionDetailScreen } from '../screens/expenses/TransactionDetailScreen';
+import { TransactionHistoryScreen } from '../screens/expenses/TransactionHistoryScreen';
+import { HomeScreen } from '../screens/home/HomeScreen';
+import { OnboardingScreen } from '../screens/onboarding/OnboardingScreen';
+import { ProfileScreen } from '../screens/profile/ProfileScreen';
+import {
+  BudgetScreen,
+  CategoryPreferencesScreen,
+  ChangePasswordScreen,
+  ChangeUsernameScreen,
+  DeleteAccountScreen,
+} from '../screens/profile/SettingsScreens';
+import { RecurringFormScreen } from '../screens/recurring/RecurringFormScreen';
+import { RecurringListScreen } from '../screens/recurring/RecurringListScreen';
+import { ReceiptReviewScreen } from '../screens/scan/ReceiptReviewScreen';
+import { ScanScreen } from '../screens/scan/ScanScreen';
+import { useApp } from '../state/AppContext';
+import type { RootStackParamList, TabParamList } from './types';
+
+const Stack = createNativeStackNavigator<RootStackParamList>();
+const Tabs = createBottomTabNavigator<TabParamList>();
+
+const TAB_ICONS: Record<keyof TabParamList, keyof typeof Feather.glyphMap> = {
+  Home: 'home',
+  Scan: 'camera',
+  Profile: 'user',
+};
+
+function MainTabs() {
+  const { colors } = useApp().theme;
+  return (
+    <Tabs.Navigator
+      screenOptions={({ route }) => ({
+        headerShown: false,
+        tabBarActiveTintColor: colors.primary,
+        tabBarInactiveTintColor: colors.textFaint,
+        tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.border },
+        tabBarLabelStyle: { fontSize: 12, fontWeight: '600' },
+        // The tab bar sizes the icon slot itself; extra wrappers with padding get clipped.
+        tabBarIcon: ({ color, size }) => <Feather name={TAB_ICONS[route.name]} size={size} color={color} />,
+      })}
+    >
+      <Tabs.Screen name="Home" component={HomeScreen} options={{ title: t('tabHome') }} />
+      <Tabs.Screen name="Scan" component={ScanScreen} options={{ title: t('tabScan') }} />
+      <Tabs.Screen name="Profile" component={ProfileScreen} options={{ title: t('tabProfile') }} />
+    </Tabs.Navigator>
+  );
+}
+
+/**
+ * Auth-aware navigation: the set of screens depends on session state, so signing in,
+ * finishing onboarding or logging out swaps the stack and the back button can never
+ * return to a screen from the other state.
+ */
+export function RootNavigator() {
+  const { user, theme } = useApp();
+  const { colors, dark } = theme;
+  const navTheme = useMemo<NavTheme>(() => {
+    const base = dark ? DarkTheme : DefaultTheme;
+    return {
+      ...base,
+      colors: { ...base.colors, primary: colors.primary, background: colors.background, card: colors.surface, text: colors.text, border: colors.border, notification: colors.danger },
+    };
+  }, [colors, dark]);
+
+  return (
+    <NavigationContainer theme={navTheme}>
+      <StatusBar style={dark ? 'light' : 'dark'} />
+      <Stack.Navigator
+        screenOptions={{
+          headerStyle: { backgroundColor: colors.background },
+          headerShadowVisible: false,
+          headerTintColor: colors.text,
+          headerTitleStyle: { fontWeight: '600' },
+          contentStyle: { backgroundColor: colors.background },
+          animation: 'slide_from_right',
+        }}
+      >
+        {!user ? (
+          <Stack.Group screenOptions={{ headerShown: false }}>
+            <Stack.Screen name="Login" component={LoginScreen} />
+            <Stack.Screen name="SignUp" component={SignUpScreen} />
+            <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} options={{ headerShown: true, title: '' }} />
+            <Stack.Screen name="RecoveryCode" component={RecoveryCodeScreen} options={{ gestureEnabled: false }} />
+          </Stack.Group>
+        ) : !user.onboardingCompleted ? (
+          <Stack.Screen name="Onboarding" component={OnboardingScreen} options={{ headerShown: false }} />
+        ) : (
+          <>
+            <Stack.Screen name="Main" component={MainTabs} options={{ headerShown: false }} />
+            <Stack.Screen name="AddExpense" component={AddExpenseScreen} options={{ title: 'Add expense' }} />
+            <Stack.Screen name="TransactionHistory" component={TransactionHistoryScreen} options={{ title: t('transactionHistory') }} />
+            <Stack.Screen name="TransactionDetail" component={TransactionDetailScreen} options={{ title: 'Transaction' }} />
+            <Stack.Screen name="RecurringList" component={RecurringListScreen} options={{ title: t('recurringPayments') }} />
+            <Stack.Screen name="RecurringForm" component={RecurringFormScreen} options={{ title: 'Recurring payment' }} />
+            <Stack.Screen name="Analytics" component={AnalyticsScreen} options={{ title: t('analytics') }} />
+            <Stack.Screen name="ReceiptReview" component={ReceiptReviewScreen} options={{ title: 'Review receipt' }} />
+            <Stack.Screen name="Budget" component={BudgetScreen} options={{ title: 'Monthly budget' }} />
+            <Stack.Screen name="CategoryPreferences" component={CategoryPreferencesScreen} options={{ title: 'Spending goals' }} />
+            <Stack.Screen name="ChangeUsername" component={ChangeUsernameScreen} options={{ title: 'Change username' }} />
+            <Stack.Screen name="ChangePassword" component={ChangePasswordScreen} options={{ title: 'Change password' }} />
+            <Stack.Screen name="DeleteAccount" component={DeleteAccountScreen} options={{ title: 'Delete account' }} />
+          </>
+        )}
+      </Stack.Navigator>
+    </NavigationContainer>
+  );
+}

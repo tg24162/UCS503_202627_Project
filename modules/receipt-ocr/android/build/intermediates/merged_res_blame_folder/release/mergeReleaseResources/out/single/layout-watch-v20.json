@@ -1,0 +1,10 @@
+[
+    {
+        "merged": "expo.modules.receiptocr.receipt-ocr-release-20:/layout-watch-v20/abc_alert_dialog_button_bar_material.xml",
+        "source": "expo.modules.receiptocr.receipt-ocr-appcompat-1.6.1-9:/layout-watch-v20/abc_alert_dialog_button_bar_material.xml"
+    },
+    {
+        "merged": "expo.modules.receiptocr.receipt-ocr-release-20:/layout-watch-v20/abc_alert_dialog_title_material.xml",
+        "source": "expo.modules.receiptocr.receipt-ocr-appcompat-1.6.1-9:/layout-watch-v20/abc_alert_dialog_title_material.xml"
+    }
+]

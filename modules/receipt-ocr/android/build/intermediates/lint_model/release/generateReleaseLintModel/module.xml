@@ -1,0 +1,19 @@
+<lint-module
+    format="1"
+    dir="C:\Users\LEGION\OneDrive\Desktop\se\PrudenceMoney\modules\receipt-ocr\android"
+    name=":receipt-ocr"
+    type="LIBRARY"
+    maven="expo.modules.receiptocr:receipt-ocr:1.0.0"
+    agpVersion="9.2.1"
+    buildFolder="build"
+    bootClassPath="C:\Users\LEGION\AppData\Local\Android\Sdk\platforms\android-37.0\android.jar;C:\Users\LEGION\AppData\Local\Android\Sdk\build-tools\36.0.0\core-lambda-stubs.jar"
+    javaSourceLevel="17"
+    compileTarget="android-37.0"
+    neverShrinking="true"
+    highlightGradualR8Api="false">
+  <lintOptions
+      absolutePaths="true"
+      checkReleaseBuilds="true"
+      explainIssues="true"/>
+  <variant name="release"/>
+</lint-module>

@@ -1,0 +1,40 @@
+import type { NavigatorScreenParams } from '@react-navigation/native';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import type { OcrResult } from '../ocr/types';
+import type { User } from '../types/models';
+
+export type TabParamList = {
+  Home: undefined;
+  Scan: undefined;
+  Profile: undefined;
+};
+
+export type RootStackParamList = {
+  Login: undefined;
+  SignUp: undefined;
+  ForgotPassword: undefined;
+  RecoveryCode: { code: string; user?: User };
+  Onboarding: undefined;
+  Main: NavigatorScreenParams<TabParamList> | undefined;
+  AddExpense: { id?: number } | undefined;
+  TransactionHistory: { categoryId?: string } | undefined;
+  TransactionDetail: { id: number };
+  RecurringList: undefined;
+  RecurringForm: { id?: number } | undefined;
+  Analytics: undefined;
+  ReceiptReview: { ocr: OcrResult; imageUri: string; temporary: boolean };
+  Budget: undefined;
+  CategoryPreferences: undefined;
+  ChangeUsername: undefined;
+  ChangePassword: undefined;
+  DeleteAccount: undefined;
+};
+
+export type RootScreenProps<K extends keyof RootStackParamList> = NativeStackScreenProps<RootStackParamList, K>;
+
+declare global {
+  // eslint-disable-next-line @typescript-eslint/no-namespace
+  namespace ReactNavigation {
+    interface RootParamList extends RootStackParamList {}
+  }
+}

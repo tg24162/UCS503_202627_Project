@@ -1,0 +1,18 @@
+[
+    {
+        "merged": "expo.modules.receiptocr.receipt-ocr-release-20:/layout-v21/notification_template_custom_big.xml",
+        "source": "expo.modules.receiptocr.receipt-ocr-core-1.9.0-7:/layout-v21/notification_template_custom_big.xml"
+    },
+    {
+        "merged": "expo.modules.receiptocr.receipt-ocr-release-20:/layout-v21/notification_template_icon_group.xml",
+        "source": "expo.modules.receiptocr.receipt-ocr-core-1.9.0-7:/layout-v21/notification_template_icon_group.xml"
+    },
+    {
+        "merged": "expo.modules.receiptocr.receipt-ocr-release-20:/layout-v21/notification_action.xml",
+        "source": "expo.modules.receiptocr.receipt-ocr-core-1.9.0-7:/layout-v21/notification_action.xml"
+    },
+    {
+        "merged": "expo.modules.receiptocr.receipt-ocr-release-20:/layout-v21/notification_action_tombstone.xml",
+        "source": "expo.modules.receiptocr.receipt-ocr-core-1.9.0-7:/layout-v21/notification_action_tombstone.xml"
+    }
+]

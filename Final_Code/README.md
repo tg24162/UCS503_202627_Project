@@ -97,7 +97,7 @@ The release APK is signed with the debug keystore that Expo's template generates
 - **Monthly budget**: progress bar, percentage used, and amount left (or amount over). Below 90% it is normal, from 90% it shows a warning, and above 100% it shows "over budget". With no budget set it shows a "Set your monthly budget" prompt.
 - A banner for recurring payments that are overdue or due within 3 days.
 - A warning banner for goal categories whose spending this month is above their alert threshold (amount spent and how far above).
-- **Recent transactions** with "See all", which opens the full history with search plus category and source filters.
+- **Recent transactions** with "See all", which opens the history: **Monthly** (default: one calendar month with ‹ › and a month picker), **Yearly** (one year with a 12-month breakdown; tap a month to open it in Monthly mode) or **All**, plus search and category and source filters. The large total is always the sum of exactly the transactions listed (period + filters), never a lifetime figure. The chosen period is kept when you open a transaction and come back.
 
 ### Expenses
 - Add, edit and delete. Fields: amount, title, category → subcategory, date, payment method (UPI, cash, card, bank transfer, other) and an optional note.
@@ -108,10 +108,11 @@ The release APK is signed with the debug keystore that Expo's template generates
 ### Recurring payments
 - Rent, EMI or subscription, repeating weekly, monthly, quarterly or yearly. Month-end dates are clamped, so a payment due on the 31st falls on Feb 28/29 and goes back to the 31st afterwards.
 - These are **reminders, not automatic payments**. "Mark paid" lets you confirm the amount, date and payment method, then creates the expense and moves the due date forward in one database transaction. "Skip this occurrence" (in the same sheet) moves the date without creating an expense. You can also pause, resume, edit or delete an entry.
-- A local notification fires at 09:00 the day before each due date.
+- A local notification fires at 09:00 before each due date. The lead time is chosen **per payment**: on the due date, 1, 2 or 3 days, 1 week, 2 weeks before, or a custom 0–60 days (default 1 day). If the chosen moment has already passed but the due date's 09:00 has not, the reminder moves to 09:00 on the due date; due/overdue payments are shown in-app instead.
 
 ### Receipt scanning (OCR)
 1. **Scan Receipt** tab: live camera preview with a receipt guide frame, flash toggle, capture, retake, and **gallery upload**. If the phone supports it, "Auto-crop scan" opens Google's ML Kit document scanner (via expo-camera), which corrects perspective.
+   - **Clean** (before reading): paint white over smudges, stamps, handwriting or clutter with a small/medium/large brush; undo, redo and reset. It is non-destructive: the original photo is not modified, the strokes are kept as data (normalised coordinates) over an upright copy of the photo (≤ 2400 px, the resolution OCR reads at), and *Apply* renders them natively into a new JPEG (quality 95). OCR then reads that cleaned file. Reopening Clean restores the strokes.
 2. The native Kotlin module (`modules/receipt-ocr`) decodes the image with subsampling, applies EXIF rotation and checks brightness, contrast and sharpness. If the first pass finds little text it runs a second pass on a grayscale, contrast-stretched copy. It then runs **ML Kit Text Recognition** fully on-device and returns lines with bounding boxes.
 3. A TypeScript parser (`src/ocr`) groups words into printed rows (corrected for skew; rotated text and debris along the left edge of the photo are dropped) and extracts each field **with a confidence level and the evidence for it**. The rule throughout is that an empty field is better than a wrong one:
    - **Merchant**: the most prominent text near the top (row height), excluding delivery platforms (Zomato, Swiggy…), order/table/server/pickup lines, addresses, GSTIN/FSSAI lines and phrases. If you have saved a receipt from the same shop before, a near-match of the OCR text is replaced with the name you saved.
@@ -122,26 +123,29 @@ The release APK is signed with the debug keystore that Expo's template generates
    - **Anomalies** are flagged, not silently fixed: an item larger than the bill, items that don't add up to the subtotal, a likely one-digit misread.
    - **Payment method** only when the receipt names exactly one; otherwise the review shows "not printed".
 4. Each item is categorised: learned mappings first, then merchant type and keyword rules, then (optionally) the LLM proxy. The LLM only suggests categories for items the rules are unsure about; it never reads or changes amounts. Totals in analytics are split **by item**, so a supermarket bill with fruit and detergent counts under both categories.
-5. **Review screen** (nothing is saved until you press Save): every field carries a tag. **AUTO** = high confidence, **VERIFY** = medium confidence (check it), **ENTER** = could not be read reliably, left empty for you, **EDITED** = changed by you. Under each field the evidence is shown ("Grand total matches 782.00 − 503.80 + 20.00"). The breakdown (subtotal, tax, discount, charges, round-off) is editable, item warnings are shown on the item, and the raw OCR text is available. Leaving without saving asks for confirmation.
+5. **Review screen** (nothing is saved until you press Save): every field carries a tag. **AUTO** = high confidence, **VERIFY** = medium confidence (check it), **ENTER** = could not be read reliably, left empty for you, **EDITED** = changed by you (the tags are self-explanatory, so no legend is shown). Under each field the evidence is shown ("Grand total matches 782.00 − 503.80 + 20.00"). The breakdown (subtotal, tax, discount, charges, round-off) is editable, item warnings are shown on the item, and the raw OCR text is available. Leaving without saving asks for confirmation.
 6. When you save, a category correction is remembered for next time. The temporary image is deleted unless you chose to keep it. Kept photos are copied into the app's private storage, shown on the transaction's detail screen, and deleted with the transaction or the account.
 
 ### Analytics
-- This month / last month switch, with budget progress for the selected month.
-- **Donut chart** by category. Tapping a slice or legend row highlights it with an animated glow and shows its share in the centre; a second tap or "View N transactions" opens the history filtered to it (receipts with items in that category are included). Shares above zero but below 0.05% read "<0.1%", never "0%".
-- **Daily spending line chart** with a 7 / 30 / 90-day switch. Days with no spending are plotted as ₹0. Tap or drag to see a day's amount. It shows the period total, the average per tracked day and the change against the previous period (also drawable as a dashed line), plus a daily-budget reference line for 7 and 30 days. Days before you started tracking are not drawn, and there are explicit empty and "not enough data" states.
-- **Monthly totals** bar chart (last 6 months).
-- **Insight cards** computed from your records: top category, highest-spending day, last 7 days vs the previous 7, month-to-date vs the same days last month, budget status, and categories that grew.
-- **Goal categories**: this month's spend against each goal category's alert threshold.
-- **Potential savings** (clearly labelled as an estimate, for goal categories only): compares the last 30 days with the 30 before when at least 60 days have been tracked, otherwise the last 7 days with the 7 before when at least 14 have been tracked, otherwise says how many more days are needed. The estimated reduction is the increase over the comparison period (never negative), each rupee counted once per category through item-level allocation.
+One **selected month** drives every month-based section. Change it with ‹ ›, by tapping the month name (month/year picker), or by swiping the month content (**swipe right = next month, swipe left = previous month**). The content slides in from the side you navigated to. Future months and months before tracking started can't be selected.
+- **Month total** with the change against the previous month (for the current month: against the same days of last month; shown only when that month is fully tracked).
+- **Budget** for the selected month, without inventing history: the current month uses the configured budget; a past month shows the budget recorded for it (snapshots are written when the month is current), or says that none was recorded. Today's budget is never applied to a past month.
+- **Spending calendar** (Monday-first, correct for 28/29/30/31-day months and leap years). Circle size and tone grow with the day's spend, normalised to the month's 90th-percentile day with a square-root curve, so one very large day doesn't flatten the others. Tap a day to see its total, its transactions and the category split.
+- **Donut chart** by category for the month (tap a slice to open those transactions in that month), **goal-category thresholds** for the month, and **month insights** (top category, top day, average per tracked day, vs previous month, categories that grew, budget).
+- **Potential savings** (see below) for the selected month.
+- **Spending trends** (periods ending today, independent of the selected month): 7 and 30 days per day, 90 days and 6 months per Monday-week, 12 months per calendar month, and a **Yearly** comparison of calendar-year totals with their monthly distribution and the change against the previous year (the year in progress is compared with the same dates of last year; a change is shown only when the earlier year is fully tracked). Tooltips show the period and amount. Days before tracking started are not drawn; days without expenses count as ₹0.
+
+**Potential savings – method** (`src/services/spendingAnalysis.ts`). Only the goal categories are analysed (none chosen → a prompt to choose some). For the current month the last 30 days are compared with the 30 before (needs ≥ 14 tracked baseline days), else the last 7 with the 7 before; for a past month, that month against the 3 months before it. Days before tracking started are excluded; periods of different length are compared per tracked day (expected = baseline spend ÷ baseline days × current days). If the expected spend exceeds the actual by at least the **materiality threshold, max(₹100, 5% of the expected spend)** (`SAVINGS_MATERIALITY`), it reads "You saved about ₹X on Food compared with your previous 30-day spending pattern"; if the actual exceeds it by that much, "You could have saved approximately ₹X …"; otherwise "about the same". Saved and could-have-saved totals are kept separate, each rupee belongs to one category (item-level allocation), only one pair of periods is compared, and unspent budget is never counted. When one purchase makes up ≥ 60% of a period's spend in a category, it is pointed out. Not enough history → the screen says so instead of guessing.
 
 ### Notifications
 - Budget alerts at 90% and 100%. Each fires **once per month per budget amount** (deduplicated in `notification_history`), and changing the budget re-arms them.
 - **Category threshold alerts**: one warning per goal category per month, only when that month's spending is strictly above the category's threshold. Defaults: Food ₹10,000, Clothing ₹10,000, Transport ₹5,000, Household Bills ₹10,000, Groceries ₹10,000, Miscellaneous ₹5,000. Edit them in Profile → Category alert thresholds (per category, with "Use default" and "Restore all defaults"). If you lower a threshold (or add a goal) so that the current month is already above it, the Home banner shows the warning at once but no notification is posted for a change you just made, and that month counts as warned. Checked after saving an expense, a receipt or a recurring payment, and switched off together with budget alerts.
-- Recurring reminders the day before the due date. They are rescheduled when payments change, when you log in, and when the app starts.
+- Recurring reminders at the lead time chosen for each payment. Every sync cancels all of the account's reminder notifications (also any whose id was never stored) and schedules each one under a fixed identifier (`recurring-<id>`), so there are never duplicates. They are rescheduled when a payment is created, edited, paid, skipped, paused, resumed or deleted, when you log in, and when the app starts.
 - Notification channels are separate for budget and reminders. Both can be switched off in Profile, and there is a "Send test notification" button.
 
 ### Profile and settings
 - Change display name (no uniqueness check; the login email is shown alongside), change password (requires current password), manage budget, recurring payments and categories to reduce.
+- **Change email**: current email, new email, confirmation and current password. Re-authenticates with the password, rejects invalid, mismatched, unchanged and already-used addresses (case-insensitive), and changes only the email: the account id, data, password and recovery code stay. Because accounts are local, the new address **cannot be verified** (no email service); the screen says so.
 - Theme: light, dark or system. Language selector (structure ready, English only for now).
 - Notification preferences, demo data load/reset, about/privacy note.
 - **Log out** keeps all data. **Delete account** requires the password and typing `DELETE`; it removes the user's rows (via `ON DELETE CASCADE`), kept receipt photos and scheduled notifications. Reminders for any other local account on the same phone are rescheduled the next time that account opens the app.
@@ -213,8 +217,8 @@ SQLite file `prudencemoney.db`, WAL mode, `PRAGMA foreign_keys = ON`. Versioned 
 | `categories` | seeded category tree (`parent_id` for subcategories) |
 | `user_category_preferences` | goal categories (categories to reduce) |
 | `category_thresholds` | per-user monthly alert threshold per top-level category, `is_custom` flag (v3) |
-| `monthly_budgets` | `month` = `YYYY-MM` or `default` |
-| `recurring_payments` | kind, frequency, next due date, last paid, active, scheduled notification id |
+| `monthly_budgets` | `month` = `YYYY-MM` (the budget recorded for that month) or `default` (the configured budget) |
+| `recurring_payments` | kind, frequency, next due date, last paid, active, reminder lead time in days (v5), scheduled notification id |
 | `transactions` | amount, title, category/subcategory, date/time, payment method, note, `source` (`manual`, `ocr`, `recurring`, `sample`), receipt subtotal/tax/discount, charges (v3), kept image URI (v2) |
 | `transaction_items` | receipt line items with their own category, `auto_detected` / `user_corrected` flags |
 | `merchant_category_mappings` | learned keyword → category from your corrections |
@@ -222,7 +226,7 @@ SQLite file `prudencemoney.db`, WAL mode, `PRAGMA foreign_keys = ON`. Versioned 
 
 Indexes: `transactions(user_id, txn_date DESC, id DESC)`, `(user_id, category_id, txn_date)`, `(user_id, source)`, `transaction_items(transaction_id)`, `recurring_payments(user_id, active, next_due_date)`.
 
-Migrations: v1 creates everything above; v2 adds `transactions.receipt_image_uri`; v3 adds `category_thresholds` (existing monthly targets become custom thresholds, everyone else gets the defaults) and `transactions.charges_paise`; v4 rebuilds `users` without the UNIQUE constraint on the display name (SQLite's documented table-rebuild procedure: foreign keys switched off outside the transaction, every column and id copied, `PRAGMA foreign_key_check` must pass before commit, foreign keys switched back on). No row is changed or deleted by any migration.
+Migrations: v1 creates everything above; v2 adds `transactions.receipt_image_uri`; v3 adds `category_thresholds` (existing monthly targets become custom thresholds, everyone else gets the defaults) and `transactions.charges_paise`; v4 rebuilds `users` without the UNIQUE constraint on the display name (SQLite's documented table-rebuild procedure: foreign keys switched off outside the transaction, every column and id copied, `PRAGMA foreign_key_check` must pass before commit, foreign keys switched back on). v5 adds `recurring_payments.reminder_days_before` (INTEGER, default 1, CHECK 0–60), so existing payments keep the previous one-day reminder. No row is changed or deleted by any migration.
 
 ---
 
@@ -257,7 +261,7 @@ Dev: typescript, @types/react, @types/node, tsx (runs the tests), eslint + eslin
 
 ## 6. Tests
 
-`npm test` runs 46 test groups against a real in-memory SQLite (Node's built-in `node:sqlite`) using the same migrations and repositories as the app. `npx tsc --noEmit` and `npx expo lint` are clean.
+`npm test` runs 55 test groups against a real in-memory SQLite (Node's built-in `node:sqlite`) using the same migrations and repositories as the app. `npx tsc --noEmit` and `npx expo lint` are clean.
 
 - money parsing and formatting, date and recurrence maths, share and percent-change formatting
 - receipt parsing on six realistic Indian receipt layouts (supermarket, restaurant with GST and round-off, pharmacy, fuel, kirana with no total, GST printed after the total), on the exact rows ML Kit returned for a test receipt on the emulator (including its misreads), and on garbage input
@@ -272,6 +276,11 @@ Dev: typescript, @types/react, @types/node, tsx (runs the tests), eslint + eslin
 - database-level validation, deduplicated budget alerts, OCR save with item-level analytics
 - analytics and savings figures computed from records, recurring payment confirmation
 - demo data load/reset, logout vs account deletion
+- month/year ranges (leap years, year crossover), the calendar grid, heatmap normalisation, day/week/month aggregation, monthly history filters
+- month analytics where total = categories = list, budget snapshots (never back-filled), 12-month and 90-day trends, yearly comparison without a fabricated previous year
+- savings periods, saved/could-have-saved, the materiality threshold, unequal-length normalisation, outliers, insufficient history
+- reminder dates for every lead time across month/year boundaries and leap days, the past-due fallback, per-payment storage, migration v5
+- change email: re-authentication, validation, duplicates, identity and data kept
 
 ---
 

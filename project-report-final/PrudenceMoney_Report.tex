@@ -1,0 +1,951 @@
+\documentclass{tietreport}
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{enumitem}
+\setlist{itemsep=2pt,topsep=4pt,parsep=0pt}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{needspace}
+\usepackage{microtype}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,shapes.multipart,fit,calc,backgrounds}
+\usepackage[date=year,style=numeric,backend=biber,sorting=nty,maxnames=5,minnames=3,maxalphanames=4,minalphanames=3,backref=true,urldate=iso,seconds=true,doi=false,isbn=false,url=true,eprint=false]{biblatex}
+\usepackage{hyperref}
+\addbibresource{references.bib}
+\hypersetup{hidelinks}
+\setlength{\headheight}{14.5pt}
+\addtolength{\topmargin}{-2.5pt}
+\setlength{\emergencystretch}{3em}
+\setcounter{biburlnumpenalty}{9000}
+\setcounter{biburllcpenalty}{7000}
+\setcounter{biburlucpenalty}{8000}
+
+% Diagrams: shared TikZ styles; each diagram is scaled down only if it is
+% wider than the text block or taller than the given height.
+\input{diagrams/styles.tex}
+\renewcommand{\thesection}{\arabic{section}}
+\renewcommand{\thesubsection}{\thesection.\arabic{subsection}}
+\renewcommand{\thesubsubsection}{\thesubsection.\arabic{subsubsection}}
+\setcounter{tocdepth}{2}
+\titlespacing*{\section}{0pt}{1.4ex plus .3ex minus .2ex}{0.7ex}
+\titlespacing*{\subsection}{0pt}{1.1ex plus .2ex minus .2ex}{0.45ex}
+\titlespacing*{\subsubsection}{0pt}{0.8ex plus .2ex minus .2ex}{0.35ex}
+\setlength{\textfloatsep}{9pt plus 2pt minus 3pt}
+\setlength{\intextsep}{8pt plus 2pt minus 2pt}
+\setlength{\floatsep}{8pt plus 2pt minus 2pt}
+\captionsetup{font=small,skip=3pt}
+\renewcommand{\arraystretch}{1.0}
+\setcounter{topnumber}{4}
+\setcounter{bottomnumber}{3}
+\setcounter{totalnumber}{5}
+\renewcommand{\topfraction}{0.90}
+\renewcommand{\bottomfraction}{0.80}
+\renewcommand{\textfraction}{0.08}
+\renewcommand{\floatpagefraction}{0.72}
+\setlength{\floatsep}{6pt plus 1pt minus 1pt}
+\setlength{\textfloatsep}{7pt plus 1pt minus 2pt}
+\setlength{\intextsep}{6pt plus 1pt minus 1pt}
+\AtBeginBibliography{\footnotesize}
+\AtBeginEnvironment{longtable}{\small}
+\setlength{\LTpre}{3pt}
+\setlength{\LTpost}{3pt}
+\setlength{\tabcolsep}{4pt}
+\makeatletter
+\setlength{\@fpsep}{8pt plus 1pt minus 1pt}
+\setlength{\@fptop}{0pt}
+\setlength{\@fpbot}{0pt}
+\makeatother
+
+\raggedbottom
+
+\newsavebox{\dgbox}
+\newlength{\dgw}
+\newlength{\dgh}
+\newcommand{\diagram}[2][0.38\textheight]{%
+  \sbox{\dgbox}{\input{diagrams/#2.tex}}%
+  \setlength{\dgw}{\wd\dgbox}%
+  \setlength{\dgh}{\dimexpr\ht\dgbox+\dp\dgbox\relax}%
+  \pgfmathsetmacro{\dgscale}{min(1, \linewidth/\dgw, #1/\dgh)}%
+  \scalebox{\dgscale}{\usebox{\dgbox}}%
+}
+\newcommand{\shot}[1]{\includegraphics[width=\linewidth]{images/screenshots/#1.png}}
+\newcommand{\Rs}{Rs.\,}
+
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  columns=fullflexible,
+  keepspaces=true,
+  frame=lines,
+  framerule=0.4pt,
+  xleftmargin=1em,
+  framexleftmargin=1em,
+  breaklines=true,
+  showstringspaces=false,
+  upquote=true
+}
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.15}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+
+\TitlePageHeader{UCS503P - Software Engineering}
+\ProjectTitle{PrudenceMoney}
+\ProjectSubTitle{Spend Prudently}
+\author{\texttt{1024030162} Tanmay Gupta \\ \texttt{1024030151} Ayush Jain \\ \texttt{1024030153} Kevin Thomas Mathew}
+\TitlePageSubText{Group: \texttt{3C16} BE Third Year, CSE}
+\AdvisorName{Ms Paramveer Sidhu}
+\TitlePageFooterText{{\large End-Semester Evaluation \\[0.2cm] \bfseries Computer Science and Engineering Department} \\[0.15cm] Thapar Institute of Engineering and Technology, Patiala}
+
+\begin{document}
+
+\maketitle
+
+\tableofcontents
+\listoffigures
+\listoftables
+
+% =====================================================================
+\section{Introduction}
+% =====================================================================
+
+PrudenceMoney is an Android application for recording and understanding personal spending. A user can type an expense in a few seconds, photograph a printed bill and have its merchant, date, items and total read on the phone, and then look at where the money went by day, month and category. The application also keeps a monthly budget, warns when chosen categories cross their limits, reminds the user about rent, EMIs and subscriptions, and estimates how much spending in a few chosen categories changed against the user's own past pattern. Everything runs on the device; there is no server and no account in the cloud.
+
+This report describes the application as it was finally built. It covers the requirements, the design and the implementation of each subsystem, the tests that were run and the limits of the current version. Section~\ref{ch:evolution} also explains how the design moved away from the architecture in our mid-semester proposal.
+
+\subsection{Background and motivation}
+
+Daily spending is spread across small purchases, multiple payment methods and recurring commitments. Manual recording is often abandoned, while printed receipts contain item-level detail that is tedious to enter. PrudenceMoney addresses this gap by combining manual entry, on-device receipt recognition, category suggestions and period-based analytics. The intended users are individuals who want a convenient, private record of spending in Indian rupees.
+
+
+
+\subsection{Problem statement}
+
+The project addresses the difficulty of recording and understanding personal expenditure across cash, card and UPI payments. The application must reduce entry effort, organise expenses into consistent categories, expose budget and recurring-payment patterns, and avoid presenting uncertain receipt values as reliable facts. The delivered scope is an Android application whose core workflows operate without a network connection.
+
+
+
+\subsection{Objectives}
+
+The implementation aims to provide local account setup; validated manual expense entry; receipt scanning and review; category suggestions that learn from user corrections; monthly and yearly history; budget and category alerts; recurring-payment reminders; and estimates of spending changes in user-selected goal categories. Technical objectives include offline operation, integer-paise arithmetic, versioned persistence and testable business logic.
+
+
+
+\subsection{Scope}
+
+The delivered product is an Android application built with React Native, Expo and TypeScript, with Kotlin modules for native processing. Data is stored in SQLite on the device. The project does not include a web or iOS release, bank/UPI account integration or cloud synchronisation. These boundaries are important when interpreting the security and evaluation results.
+
+
+
+\section{From Proposal to Implementation}\label{ch:evolution}
+% =====================================================================
+
+Our mid-semester proposal described a different system from the one we delivered. It planned a Streamlit web dashboard, a YOLO object detector to locate the receipt in a photo, PaddleOCR for text recognition, a FastAPI backend and a PostgreSQL database~\cite{streamlit,ultralytics,paddleocr}. For receipt detection we fine-tuned a YOLO26s model on a public receipt dataset of 3,731 images~\cite{teo2026receipt}; after 8 epochs (1.32 hours of training) the proposal reported a precision of 0.994, a recall of 0.983, an mAP\textsubscript{50} of 0.992 and an mAP\textsubscript{50--95} of 0.961 on that dataset's validation split. The proposal also defined image quality gates (receipt coverage of at least 45\,\%, a Laplacian variance of at least 400 and mean illumination between 115 and 243) and mentioned reading bank SMS messages as a future input.
+
+\subsection{Why the design changed}
+
+The proposal initially considered a Streamlit interface, YOLO receipt detection, PaddleOCR, FastAPI and PostgreSQL. Development showed that receipt capture belongs on the phone, while hosting a backend would add deployment, authentication and data-protection work. Shipping a detector and a server OCR stack would also complicate offline use. The final design therefore uses Android document scanning and user framing, on-device ML Kit Text Recognition, a TypeScript receipt parser and SQLite. ML Kit is a pre-trained recogniser; the project contribution is the receipt-specific image preparation, row reconstruction, field extraction, validation and review workflow. The detector metrics in the proposal do not describe the delivered APK.
+
+
+
+\subsection{Comparison}
+
+Table~\ref{tab:evolution} records the principal differences between the proposal and the delivered application. It is included to distinguish earlier experiments from components that are actually present in the final build.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Proposed and implemented architecture}
+  \label{tab:evolution}
+  \small
+  \begin{tabularx}{\linewidth}{@{}P{2.6cm}LL@{}}
+    \toprule
+    Concern & Mid-semester proposal & Final implementation \\
+    \midrule
+    Client & Streamlit web dashboard & Android app (React Native 0.88, Expo SDK 58) \\
+    Receipt location & YOLO26s detector fine-tuned on 3,731 images & User framing, Android document scanner (auto-crop), manual Clean tool \\
+    Image quality & Hard gates: coverage, Laplacian variance $\geq 400$, illumination 115--243 & Measured warnings plus an automatic grayscale contrast-stretch second pass \\
+    Text recognition & PaddleOCR & ML Kit Text Recognition v2, bundled Latin model, on device \\
+    Field extraction & Planned & Rule-based parser with confidence levels and arithmetic cross-checks \\
+    Backend & FastAPI & None; all logic runs on the phone \\
+    Database & PostgreSQL & SQLite on the device, five versioned migrations \\
+    Categorisation & Planned & Keyword and merchant rules, learned mappings; an optional LLM proxy exists but is not configured \\
+    Bank SMS input & Future work & Not implemented \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\section{Requirements Analysis}\label{ch:requirements}
+% =====================================================================
+
+The requirements below were written at the start of the implementation and refined as the application grew. Each requirement carries a status. ``Implemented'' means the feature exists in the delivered APK and is exercised by a test or was checked on the emulator. ``Partial'' means part of the requirement is met and the rest is explained in the remarks.
+
+\subsection{Functional requirements}
+
+The functional requirements were refined during implementation. The status table distinguishes features present in the delivered APK from the proposed bank-SMS input, which remains unimplemented. A feature marked implemented was exercised by an automated test or checked in the emulator; physical-device limitations are reported later.
+
+\begin{longtable}{@{}P{1.0cm}P{6.0cm}P{2.3cm}P{3.6cm}@{}}
+  \caption{Functional requirements and their status}\label{tab:fr}\\
+  \toprule
+  ID & Requirement & Status & Remarks \\
+  \midrule
+  \endfirsthead
+  \toprule
+  ID & Requirement & Status & Remarks \\
+  \midrule
+  \endhead
+  \bottomrule
+  \endfoot
+  FR1 & Register with display name, email and password; sign in with email and password. & Implemented & Local accounts only. \\
+  FR2 & Recover a forgotten password without a server. & Implemented & Single-use recovery code shown at sign-up. \\
+  FR3 & Change display name, email and password; delete the account. & Implemented & Email, password and deletion require the current password. \\
+  FR4 & First-time onboarding: monthly budget, recurring commitments, goal categories. & Implemented & Budget may be skipped. \\
+  FR5 & Add, edit and delete an expense with amount, title, category, subcategory, date, payment method and note. & Implemented & Future dates rejected. \\
+  FR6 & Scan a receipt from the camera, document scanner or gallery. & Implemented & Physical camera not tested (Section~\ref{sec:untested}). \\
+  FR7 & Extract merchant, date, time, items, subtotal, tax, charges, discount, round-off and total. & Implemented & Rule-based; uncertain values left for the user. \\
+  FR8 & Erase stamps or marks from a receipt photo before recognition. & Implemented & Clean tool. \\
+  FR9 & Review and correct every extracted field before saving. & Implemented & Nothing is saved before confirmation. \\
+  FR10 & Suggest categories for typed titles and receipt items; learn from corrections. & Implemented & Optional LLM path disabled. \\
+  FR11 & Show transaction history filtered by month or year. & Implemented & \\
+  FR12 & Show a dashboard with today, this month and budget use. & Implemented & \\
+  FR13 & Show analytics: category distribution, calendar heatmap, trends, yearly comparison. & Implemented & \\
+  FR14 & Set a monthly budget and warn at 90\,\% and 100\,\%. & Implemented & Once per month and budget. \\
+  FR15 & Set per-category alert thresholds for goal categories. & Implemented & Defaults seeded. \\
+  FR16 & Create recurring payments (rent, EMI, subscription) with weekly, monthly, quarterly or yearly frequency. & Implemented & \\
+  FR17 & Remind the user before a recurring payment is due. & Implemented & Delivery on a real device not observed. \\
+  FR18 & Record or skip a due recurring payment. & Implemented & \\
+  FR19 & Estimate spending change in goal categories against a baseline. & Implemented & An estimate, not actual savings. \\
+  FR20 & Preferences: theme, notifications, demo data. & Implemented & \\
+  FR21 & Import transactions from bank SMS. & Not implemented & Proposed in the mid-semester report only. \\
+\end{longtable}
+
+\subsection{Non-functional requirements}
+
+The application prioritises persistent local records, exact financial arithmetic, offline operation and clear recovery from failed operations. SQLite constraints and transactions protect multi-row writes; sensitive session state is stored through Android secure storage. The database itself is not encrypted, and this limitation is stated explicitly rather than treating the application sandbox as database encryption.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Non-functional requirements}
+  \label{tab:nfr}
+  \small
+  \begin{tabularx}{\linewidth}{@{}P{2.8cm}L@{}}
+    \toprule
+    Requirement & How it is met \\
+    \midrule
+    Persistence & SQLite database file on the device in write-ahead-log mode; schema versioned with \texttt{PRAGMA user\_version}; every migration runs inside a transaction. \\
+    Exact amounts & All money is stored and summed as integer paise. Shares of a receipt are split with the largest-remainder method so that parts add up to the whole. \\
+    Reliability & Multi-row writes (receipt with items, recurring confirmation, onboarding records) use database transactions or a fixed order with the completion flag written last. Foreign keys are enforced. \\
+    Privacy & No network service is used. Receipt images are deleted after reading unless the user asks to keep them. Passwords are stored only as salted PBKDF2 hashes. \\
+    Offline behaviour & All features work without a connection; text recognition uses the bundled ML Kit model. \\
+    Usability & Light and dark themes, large touch targets, a review screen that shows why each value was filled, clear messages for empty data. \\
+    Performance & The recogniser works on an image whose long side is at most 2,400 pixels; on the emulator a receipt was read in about 6.4 seconds. \\
+    Maintainability & Business logic lives in services and repositories that depend on a small \texttt{Db} interface, so the same code runs in the Node.js test suite. TypeScript type checking passes with no errors. \\
+    Error handling & Validation messages for every field; native errors are shown without framework wrapper text; a failed save leaves nothing half-written. \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Use cases}
+
+The user is the primary actor. Android supplies camera, document-scanning and notification capabilities, while ML Kit performs local text recognition. The diagrams separate account/setup actions from expense, receipt and planning actions. Receipt saving always includes review, and each confirmed expense path invokes the budget and category-alert checks.
+
+\begin{figure}[!p]
+  \centering
+  \diagram{usecase_account}
+  \caption[Use cases: account and setup]{Use cases for account and setup. Signing up and resetting a password both show a new one-time recovery code; changing the email or password and deleting the account re-verify the current password.}
+  \label{fig:uc-account}
+\end{figure}
+
+\begin{figure}[!p]
+  \centering
+  \diagram{usecase_finance}
+  \caption[Use cases: expenses, receipts and planning]{Use cases for expenses, receipts and planning. The Clean tool extends receipt scanning; saving an expense, a receipt or a recurring payment triggers the alert check.}
+  \label{fig:uc-finance}
+\end{figure}
+
+\section{System Design}\label{ch:design}
+% =====================================================================
+
+\subsection{Overall architecture}
+
+PrudenceMoney has a TypeScript application layer and a small Android-native layer. Screens call services; services apply business rules and use repositories; repositories access SQLite through a shared database interface. Kotlin module\texttt{ReceiptOcr} handles image decoding, quality measurement, ML Kit recognition and cleaning, while \texttt{PrudenceCrypto} performs PBKDF2 without blocking the JavaScript thread. Expo modules provide camera, scanner, files, secure storage and notifications. The optional categorisation proxy is disabled in the delivered build; there is no operational backend.
+
+\begin{figure}[!p]
+  \centering
+  \diagram{architecture}
+  \caption[System architecture]{System architecture. The JavaScript side is layered from screens down to the \texttt{Db} interface; calls that need native code (text recognition, PBKDF2, SQLite, secure storage, notifications, camera) cross the Expo Modules API. The categoriser proxy is shown dashed because the delivered build does not configure it.}
+  \label{fig:architecture}
+\end{figure}
+
+\subsection{Technology stack}
+
+Table~\ref{tab:stack} lists the principal technologies and versions verified from the project configuration. React Native and Expo support the mobile interface and native integration; TypeScript contains application and test logic; Kotlin implements the native operations that require direct Android execution. SQLite is used because the application needs indexed date-range queries and grouped expenditure totals. ML Kit was selected for bundled, offline text recognition.
+
+\begin{longtable}{@{}P{3.6cm}P{2.0cm}P{7.0cm}@{}}
+  \caption{Technology stack}\label{tab:stack}\\
+  \toprule
+  Technology & Version & Role in PrudenceMoney \\
+  \midrule
+  \endfirsthead
+  \toprule
+  Technology & Version & Role in PrudenceMoney \\
+  \midrule
+  \endhead
+  \bottomrule
+  \endfoot
+  React Native~\cite{reactnative} & 0.88.1 & UI framework; renders native Android views from React components. \\
+  React & 19.3.0 & Component model and hooks used by every screen. \\
+  Expo SDK~\cite{expodocs} & $\sim$58.1.0 & Build tooling, native modules and the APK build. \\
+  TypeScript~\cite{typescript} & $\sim$6.0.3 & Language for all application logic and tests; strict type checking. \\
+  Kotlin~\cite{kotlin} & (Android Gradle) & Local native module for OCR, image cleaning and PBKDF2. \\
+  ML Kit Text Recognition v2~\cite{mlkittext,mlkitandroid} & 16.0.1 & Pre-trained on-device text recogniser (bundled Latin model). \\
+  expo-sqlite~\cite{exposqlite} & $\sim$58.0.18 & SQLite database on the device. \\
+  expo-secure-store~\cite{exposecurestore} & $\sim$58.0.3 & Stores the session (user id), encrypted with an Android Keystore key. \\
+  expo-notifications~\cite{exponotifications} & $\sim$58.1.10 & Immediate alerts and date-triggered reminders, two Android channels. \\
+  expo-camera~\cite{expocamera} & $\sim$58.0.14 & Camera preview, photo capture and the document scanner (auto-crop). \\
+  expo-image-picker & $\sim$58.0.10 & System photo picker for gallery receipts. \\
+  expo-file-system & $\sim$58.0.15 & Copies kept receipt images into app storage and deletes temporary ones. \\
+  expo-crypto & $\sim$58.0.9 & Cryptographically secure random bytes for salts and recovery codes. \\
+  @noble/hashes~\cite{noblehashes} & \^{}2.4.0 & JavaScript PBKDF2-HMAC-SHA256, used in tests and as a fallback. \\
+  React Navigation~\cite{reactnavigation} & 7.x & Native stack and bottom tabs. \\
+  react-native-svg~\cite{rnsvg} & 15.16.0 & Charts (bars, donut, trend lines) and the Clean editor's stroke overlay. \\
+  @react-native-community/ datetimepicker & 9.2.1 & Native date and time picker. \\
+  expo-haptics, expo-splash-screen, Inter font & $\sim$58.x & Touch feedback, the animated launch screen, typography. \\
+  tsx & \^{}4.23.15 & Runs the TypeScript test suite and scripts in Node.js. \\
+\end{longtable}
+
+\subsection{Module design}
+
+The code follows a functional, service-oriented structure rather than a stateful object hierarchy. TypeScript interfaces define the data exchanged between modules. Screens and components sit above navigation and application state; services coordinate repositories, OCR parsing, categorisation, analytics and reminders. The database interface has an Expo SQLite adapter in the app and a Node SQLite adapter in tests, allowing the same repositories to be exercised without the UI.
+
+\begin{figure}[!p]
+  \centering
+  \diagram{class_modules}
+  \caption[Module structure]{Module structure. Dashed arrows are ``uses'' dependencies. The two adapters realise the \texttt{Db} interface, so the repositories run unchanged against Expo's SQLite in the app and against Node's built-in \texttt{node:sqlite} in the tests. The receipt screen calls \texttt{ReceiptOcr} directly.}
+  \label{fig:modules}
+\end{figure}
+
+\subsection{Data flow}
+
+The context diagram shows data crossing the application boundary; the level-one diagram decomposes it into account, expense, receipt, categorisation, analytics and alert processes. Receipt processing is expanded separately. Category corrections are persisted as user-specific mappings, while notification history prevents the same threshold or budget alert from being raised repeatedly.
+
+\begin{figure}[!p]
+  \centering
+  \diagram{dfd_context}
+  \caption[Context-level data flow diagram]{Context-level data flow diagram. The dashed entity and flows belong to the optional categoriser proxy, which is disabled in the delivered build.}
+  \label{fig:dfd0}
+\end{figure}
+
+\begin{figure}[!p]
+  \centering
+  \diagram{dfd_level1}
+  \caption[Level-1 data flow diagram]{Level-1 data flow diagram. D1 to D6 are SQLite tables; D7 is the SecureStore entry that holds the signed-in user's id. Process~4 both suggests categories and writes the user's corrections back to D5.}
+  \label{fig:dfd1}
+\end{figure}
+
+\subsection{Domain model}
+
+The domain model consists of users, preferences, categories, transactions, receipt items, budgets, thresholds, recurring payments and learned merchant mappings. These are TypeScript interfaces linked by identifiers in SQLite. Amounts use integer paise, and transaction dates use local calendar keys in \texttt{YYYY-MM-DD} form so that a purchase remains associated with the date shown to the user.
+
+\begin{figure}[!p]
+  \centering
+  \diagram{class_domain}
+  \caption[Domain model]{Domain model (UML class diagram of the TypeScript interfaces). A transaction is composed of its items; a recurring payment generates a transaction each time a payment is confirmed. \texttt{Paise} is an integer number of paise and \texttt{DateKey} a \texttt{YYYY-MM-DD} string.}
+  \label{fig:classdomain}
+\end{figure}
+
+\subsection{Database design}
+
+\subsubsection{Technology and initialisation}
+
+The application opens \texttt{prudencemoney.db} through \texttt{expo-sqlite}. Initialisation enables write-ahead logging and foreign-key enforcement, then applies versioned migrations before the main interface loads. A small \texttt{Db} adapter keeps repository code independent of the runtime.
+
+
+
+\subsubsection{Schema}
+
+The ER diagram and schema table describe version 5. User-owned records carry a \texttt{user\_id}; categories are shared reference data. Transactions may contain receipt items and may reference a recurring payment. Budgets, goal categories, category thresholds, merchant mappings and notification history are stored separately so each function can be queried and updated consistently.
+
+\begin{figure}[!p]
+  \centering
+  \diagram{er}
+  \caption[Entity-relationship diagram]{Entity-relationship diagram of schema version 5. Lines from \texttt{users} are one-to-many (one-to-one for preferences) and cascade on delete. The \texttt{category\_id} columns of goals, thresholds and mappings also reference \texttt{categories}; those lines are omitted for clarity.}
+  \label{fig:er}
+\end{figure}
+
+\begin{longtable}{@{}P{4.4cm}P{2.9cm}P{5.5cm}@{}}
+  \caption{Database tables (schema version 5)}\label{tab:schema}\\
+  \toprule
+  Table & Key & Purpose and notable columns \\
+  \midrule
+  \endfirsthead
+  \toprule
+  Table & Key & Purpose and notable columns \\
+  \midrule
+  \endhead
+  \bottomrule
+  \endfoot
+  \texttt{users} & \texttt{id} & Account. Email is unique and case-insensitive; display name is not unique (since v4). Password hash, salt and iteration count; recovery-code hash and salt; \texttt{onboarding\_completed}. \\
+  \texttt{user\_preferences} & \texttt{user\_id} & Theme (light, dark, system), language, notification switches, whether the user has recurring commitments, whether demo data is loaded. \\
+  \texttt{categories} & \texttt{id} (text) & Fixed hierarchy: 6 main categories and 11 subcategories; \texttt{parent\_id} points to the main category. \\
+  \texttt{user\_category\_ preferences} & (\texttt{user\_id}, \texttt{category\_id}) & The user's goal categories (the ones they want to spend less on). \\
+  \texttt{monthly\_budgets} & (\texttt{user\_id}, \texttt{month}) & Budget for a month (\texttt{YYYY-MM}) or the \texttt{default} row; amount $\geq 0$. \\
+  \texttt{category\_thresholds} & (\texttt{user\_id}, \texttt{category\_id}) & Alert limit per category, \texttt{is\_custom} flag (added in v3). \\
+  \texttt{recurring\_payments} & \texttt{id} & Title, amount, kind (rent, EMI, subscription), frequency, category, start and next due date, last paid date, active flag, scheduled notification id, reminder lead time 0--60 days (v5). \\
+  \texttt{transactions} & \texttt{id} & One expense: title, amount, category and subcategory, date, time, payment method, note, source (manual, ocr, recurring, sample), link to a recurring payment, receipt subtotal, tax, discount and charges, optional kept image URI. \\
+  \texttt{transaction\_items} & \texttt{id} & Receipt line items: name, quantity, unit price, amount, category, whether auto-detected and whether the user corrected it, order. \\
+  \texttt{merchant\_category\_ mappings} & (\texttt{user\_id}, \texttt{keyword}) & Learned keyword to category mappings with a use count. \\
+  \texttt{notification\_history} & \texttt{id}; unique (\texttt{user\_id}, \texttt{kind}, \texttt{ref\_key}) & Alerts already raised; used to avoid repeats. \\
+\end{longtable}
+
+\subsubsection{Relationships and deletion}
+
+A transaction belongs to one user and category and may contain multiple items or refer to a recurring payment. Deleting a transaction cascades to its items; deleting a recurring-payment definition preserves historical expenses by clearing their optional reference. Account deletion cascades through user-owned records.
+
+
+
+\subsubsection{Indexes and queries}
+
+Indexes support newest-first history, date-range and category totals, demo-data filtering, due recurring payments and receipt-item lookup. Their leading columns include the user identifier so common queries remain scoped to the active account.
+
+
+
+\subsubsection{Migrations}
+
+The migration runner uses SQLite's \texttt{user\_version} and applies each version and version update transactionally. The five migrations create the initial schema, add receipt-image storage, add charges and category thresholds, remove uniqueness from display names by rebuilding the user table, and add configurable reminder lead time. Migration tests verify that existing accounts and records survive upgrades.
+
+
+
+\subsubsection{Transactions and user isolation}
+
+Related writes use database transactions, including saving a receipt with its items and confirming a recurring payment while advancing its due date. Repository operations receive the active user id and include it in reads, updates and deletes. This separates accounts on a shared device, although it does not protect a database file extracted from a rooted device or backup.
+
+
+
+\section{Implementation}\label{ch:implementation}
+% =====================================================================
+
+This section follows a user's path through the application: creating an account, recording expenses by hand and from receipts, how those expenses are categorised, and what the application computes from them.
+
+\subsection{Authentication and onboarding}\label{sec:auth}
+
+\subsubsection{Local accounts}
+
+Accounts are local to the device. Email is the unique login identifier; display names may contain spaces and need not be unique. Sign-up validates the display name, email and password, while allowing Unicode names. Validation returns field-specific errors together so the form can report multiple issues at once.
+
+
+
+\subsubsection{Password storage}
+
+Plaintext passwords are not stored. The application derives a PBKDF2-HMAC-SHA256 hash from the password and a random 16-byte salt. The Kotlin path uses 310,000 iterations; a lower-iteration JavaScript fallback is used in desktop tests to avoid freezing the test process. The iteration count is stored with each hash, and verification uses a constant-time comparison.
+
+\begin{equation}
+  H = \mathrm{PBKDF2}(\text{HMAC-SHA256},\ P,\ s,\ c,\ 32),
+\end{equation}
+
+\subsubsection{Password recovery}
+
+Because accounts are local and there is no email service, recovery uses a one-time 12-character code shown at registration. Only its salted hash is stored. A successful reset issues a new code, and the old code cannot be reused. The interface does not reveal whether an email or recovery code was the incorrect value.
+
+
+
+\subsubsection{Session}
+
+After login, only the user's id is stored in Expo SecureStore, protected by Android Keystore. On launch, the app restores the user and routes to onboarding or the main tabs. Logout removes the session and cancels reminders scheduled for that account. The session state machine is shown in the associated figure.
+
+\begin{figure}[!p]
+  \centering
+  \diagram{state_session}
+  \caption[Session state machine]{State machine of the session, from application launch to the main tabs.}
+  \label{fig:state-session}
+\end{figure}
+
+\subsubsection{Onboarding}
+
+New users configure an optional monthly budget, recurring commitments and categories they want to reduce. The service persists these values before setting the onboarding-complete flag, so an interrupted setup can safely resume. Recurring-payment reminders are scheduled after the records are created.
+
+\begin{figure}[!p]
+  \centering
+  \diagram{activity_auth}
+  \caption[Activity diagram: authentication and onboarding]{Activity diagram for authentication and onboarding.}
+  \label{fig:act-auth}
+\end{figure}
+
+\subsubsection{Security limits}
+
+Local accounts provide separation on one device, not managed identity or remote authentication. There is no second factor or login-attempt limit, and password recovery is not email-based. The SQLite file is stored in private application storage but is not encrypted; these limitations constrain the security claims that can be made.
+
+
+
+\subsection{Expense management}\label{sec:expenses}
+
+\subsubsection{Categories and fields}
+
+Each expense has an amount, title/merchant, date, category, optional subcategory, payment method and note. The six main categories are Food, Clothing, Transport, Household Bills, Groceries and Miscellaneous; Household Bills and Groceries have the subcategories shown in Table~\ref{tab:categories}. Amounts are parsed directly into paise, and validation rejects malformed or non-positive amounts, missing required fields, invalid dates and future dates.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Category hierarchy}
+  \label{tab:categories}
+  \small
+  \begin{tabular}{@{}ll@{}}
+    \toprule
+    Main category & Subcategories \\
+    \midrule
+    Food & -- \\
+    Clothing & -- \\
+    Transport & -- \\
+    Household Bills & Electricity, Water, Wi-Fi, Maintenance, Gas, Maids, Extra \\
+    Groceries & Fruits, Vegetables, Medicines, Extra \\
+    Miscellaneous & -- \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsubsection{Saving, editing and deleting}
+
+Manual saves insert a transaction, record the user's title-to-category choice and run budget checks. Editing preserves receipt items and the original transaction source. Deletion requires confirmation and removes dependent items and any retained receipt image. The activity diagram shows the validation and persistence path.
+
+\begin{figure}[!p]
+  \centering
+  \diagram{activity_expense}
+  \caption[Activity diagram: recording an expense]{Activity diagram for recording an expense manually.}
+  \label{fig:act-expense}
+\end{figure}
+
+\subsubsection{History and period totals}
+
+History is sorted newest first and supports calendar-month and calendar-year filters. Stored \texttt{YYYY-MM-DD} dates allow indexed range comparisons. For a user and period $D$, total expenditure is the sum of transaction amounts whose dates fall in that period:
+
+\begin{equation}
+  E(D) = \sum_{t \in T_u,\; d_t \in D} a_t ,
+  \label{eq:period-total}
+\end{equation}
+
+\subsection{Receipt recognition and information extraction}\label{sec:ocr}
+
+Turning a photo of a receipt into an expense has two quite different stages. Optical character recognition (OCR) finds the text in the image and returns it as lines with positions. It knows nothing about money. Field extraction then decides which line is the merchant, which numbers are item prices and which one is the amount actually paid. ML Kit does the first stage; the second stage is our own rule-based code. Figure~\ref{fig:dfd-receipt} shows the stages as a data flow.
+
+\begin{figure}[!p]
+  \centering
+  \diagram{dfd_receipt}
+  \caption[Data flow of receipt processing]{Level-2 data flow diagram of process 3, receipt processing. D8 is the folder in app storage that holds receipt images the user chose to keep.}
+  \label{fig:dfd-receipt}
+\end{figure}
+
+\subsubsection{Image acquisition}
+
+A receipt can be captured with the camera, scanned with Android's document scanner for crop and perspective correction, or selected through the system photo picker. The chosen image is previewed before recognition, with options to retake, clean or read it. If document scanning is unavailable, camera and gallery remain available.
+
+
+
+\subsubsection{Native recognition and image quality}
+
+The Kotlin \texttt{ReceiptOcr} module decodes the image, corrects EXIF orientation and limits the long edge to 2,400 pixels. It measures brightness, contrast and sharpness on a reduced copy; these measurements produce warnings rather than blocking OCR. ML Kit Text Recognition v2 runs with the bundled Latin model. If the first result is weak, a grayscale contrast-stretched copy is tried and retained only when it yields materially more text. The module returns recognised lines with bounding boxes, angles, warnings and processing time.
+
+\begin{equation}
+  Y = \frac{299R + 587G + 114B}{1000},
+\end{equation}
+
+\begin{equation}
+  S = \operatorname{Var}\!\big(\nabla^2 Y\big),
+\end{equation}
+
+\begin{equation}
+  \nabla^2 Y(x,y) = Y(x{+}1,y) + Y(x{-}1,y) + Y(x,y{+}1) + Y(x,y{-}1) - 4\,Y(x,y),
+\end{equation}
+
+\begin{equation}
+  Y' = \operatorname{clamp}_{[0,255]}\!\big(\sigma\,(Y - p_5)\big), \qquad \sigma = \min\!\left(3,\ \frac{255}{p_{95} - p_5}\right).
+\end{equation}
+
+\subsubsection{Rebuilding rows}
+
+ML Kit's paragraph-oriented ordering is not sufficient for receipts, where item names and prices may occupy separate lines. \texttt{buildRowsDetailed} estimates page skew from line angles, filters likely fragments, rotates line centres to a common baseline and merges vertically aligned lines into rows. The row height is clamped against the median to prevent large logos from absorbing adjacent text.
+
+
+
+\subsubsection{Classifying rows}
+
+The parser normalises OCR labels and classifies each row before interpreting its numbers. The order of classification distinguishes item headers, discounts, subtotals, taxes, charges, strong/medium/weak total labels, tender lines and noise. Table~\ref{tab:rowclasses} gives the implemented classes. Numeric repair handles common decimal-point substitutions, while leading-zero strings are treated as codes rather than prices.
+
+\begin{longtable}{@{}P{2.9cm}P{5.2cm}P{4.6cm}@{}}
+  \caption{Row classes used by the receipt parser}\label{tab:rowclasses}\\
+  \toprule
+  Class & Example labels & Treatment \\
+  \midrule
+  \endfirsthead
+  \toprule
+  Class & Example labels & Treatment \\
+  \midrule
+  \endhead
+  \bottomrule
+  \endfoot
+  header & ``Item Qty Rate Amount'' (no money) & Marks the start of the item table. \\
+  roundoff & ``Round off'', ``Rnd off'' & Signed adjustment. \\
+  count & ``Total Qty'', ``No. of items'' & Ignored (not money). \\
+  savings\_info & ``You saved'', ``MRP savings'' & Informational, never a discount. \\
+  discount & ``Total discount'', ``Discount'', ``Less'', ``Coupon'' & Subtracted. \\
+  subtotal & ``Sub Total'', ``Taxable amount'', ``Gross amount'' & Pre-tax amount, never the final total. \\
+  tax\_total & ``Total GST'', ``Tax amount'' & Cross-check for the tax rows. \\
+  total\_strong & ``Grand Total'', ``Net Payable'', ``Bill Amount'', ``Amount Due'' & Strongest evidence for the total. \\
+  tax & ``CGST 2.5\%'', ``SGST'', ``VAT'', ``Cess'' & Tax amount; percentages ignored. \\
+  charge & ``Service charge'', ``Delivery fee'', ``Packing charges'' & Added. \\
+  total\_medium & ``Amount paid'', ``Net'' & Medium evidence. \\
+  total\_weak & ``Total'', ``Amt'' & Weak evidence. \\
+  tender & ``Cash tendered'', ``Change'', ``UPI'', ``Card'' & Payment lines; not totals; used to detect the payment method and amount paid. \\
+  noise & ``GSTIN'', ``FSSAI'', ``Bill No'', ``Table'', ``Thank you'' & Ignored. \\
+  other & anything else & Candidate item row. \\
+\end{longtable}
+
+\subsubsection{Items, quantities and unit prices}
+
+An item candidate requires a plausible name and a trailing amount. Amount-only rows can be attached to adjacent names to handle wrapped descriptions. The parser treats the last monetary token as the line amount and searches earlier tokens for a quantity and rate; a tolerance check identifies plausible products. If quantity/rate arithmetic is inconsistent, the charged line amount is retained but flagged for review.
+
+\begin{equation}
+  \lvert q \cdot r - a \rvert \le \max(100,\ \lfloor 0.01\,a \rceil) \ \text{paise},
+\end{equation}
+
+\subsubsection{Total, subtotal and adjustments}
+
+The final total is selected from labelled rows, preferring strong labels such as Grand Total or Net Payable over weaker labels. Subtotal, tax, charges, discount and round-off are kept separate. Tax rows printed after the total or marked inclusive are not added again. The adjustment equation below combines only applicable components, and a one-rupee tolerance accounts for printed rounding.
+
+\begin{equation}
+  A = (1 - \iota)\,\tau + c - \delta + \rho ,
+\end{equation}
+
+\begin{equation}
+  x \approx y \iff \lvert x - y \rvert \le 100 \ \text{paise},
+  \label{eq:close}
+\end{equation}
+
+\subsubsection{Confidence and validation}
+
+Each field carries confidence and supporting evidence. A total is high confidence when it reconciles with the subtotal and adjustments, the fully priced item sum, or a payment line. A subtotal-derived total is medium confidence; where neither exists, the total remains empty. Item totals are checked against the payable amount and arithmetic inconsistencies trigger review rather than silent correction. The review interface exposes uncertain fields for user verification.
+
+\begin{equation}
+  S + A \approx T, \qquad \sum_i a_i + A \approx T \ \ (\text{all items priced}), \qquad T = P,
+\end{equation}
+
+\subsubsection{Merchant, date, time and payment method}
+
+Merchant selection scores prominent text near the top while excluding addresses, registration numbers, generic invoice labels and delivery aggregators. Dates are parsed day-first and bounded to a plausible historical range; time is taken from the associated row. A payment method is recorded only when a tender line identifies it unambiguously. Missing values are left for review rather than inferred from weak evidence.
+
+
+
+\subsubsection{Building and reviewing the draft}
+
+The draft builder compares the merchant against previously saved names and can reuse a known spelling when the strings are sufficiently similar. Items are categorised individually, and the transaction-level category is derived from the largest item share. The review screen permits corrections to all fields and items; nothing is written until the user confirms a valid draft.
+
+\begin{figure}[!p]
+  \centering
+  \diagram{activity_receipt}
+  \caption[Activity diagram: scanning a receipt]{Activity diagram for scanning a receipt, including the failure branches: no image, no text recognised, invalid values on save and discard.}
+  \label{fig:act-receipt}
+\end{figure}
+
+\subsubsection{Saving a receipt}
+
+A confirmed receipt is saved as one transaction with its financial breakdown and item rows in a single database transaction. User corrections update learned item or merchant mappings. Temporary images are deleted after processing; a user-retained image is copied to application storage and its URI is saved only if the transaction succeeds.
+
+\begin{figure}[!p]
+  \centering
+  \diagram{state_receipt}
+  \caption[State machine of a receipt]{State machine of a receipt, from the empty camera preview to a saved, edited or deleted transaction.}
+  \label{fig:state-receipt}
+\end{figure}
+
+\subsubsection{The Clean tool}
+
+The Clean tool lets the user paint over stamps or handwritten marks before OCR. Strokes are stored as normalised coordinates and relative brush widths, so they remain aligned with the image. Undo, Redo and Reset modify the stroke list; Done renders white strokes into a JPEG at high quality and passes that cleaned image URI to OCR. The original remains available until recognition begins.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{subfigure}[t]{0.36\linewidth}
+    \centering\shot{clean_editor}
+    \caption{Clean editor with a stamp erased}
+  \end{subfigure}\hspace{1.2em}%
+  \begin{subfigure}[t]{0.36\linewidth}
+    \centering\shot{ocr_review}
+    \caption{Review screen after recognition}
+  \end{subfigure}
+  \caption[Receipt cleaning and review]{Receipt cleaning and review on the Android emulator, using a test receipt prepared for demonstration (not a real purchase). In (b) the date and total are tagged AUTO, the merchant VERIFY, and the screen reports 22 lines recognised in 6.4 seconds.}
+  \label{fig:ui-ocr}
+\end{figure}
+
+\subsubsection{Limitations of the approach}
+
+The parser is tuned for Indian printed receipts in Latin script. Stylised logos, low-contrast thermal paper, unlabelled totals and other scripts remain difficult. The system therefore prefers empty or VERIFY fields to confidently incorrect values. Evaluation on five real receipts is illustrative, not a general accuracy estimate.
+
+
+
+\subsection{Categorisation}\label{sec:categorisation}
+
+The on-device categoriser normalises text and applies whole-word keyword and merchant rules. Fourteen item-rule groups and eleven merchant-rule groups cover common Indian products, stores and Hindi terms. Strong merchant rules classify all items for businesses such as restaurants or fuel stations; weak rules provide only a hint for mixed retailers. The evidence order in Table~\ref{tab:categorisation} prioritises user corrections, then merchant and item rules. Confidence values are heuristic scores, not measured probabilities. Corrections are stored per user and reused for similar names. A receipt's overall category is the category with the largest item share; analytics uses the item categories. An optional LLM proxy exists in code but is disabled in the delivered build.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Order of evidence for categorising a receipt item}
+  \label{tab:categorisation}
+  \small
+  \begin{tabularx}{\linewidth}{@{}lLl@{}}
+    \toprule
+    Step & Source & Confidence \\
+    \midrule
+    1 & Mapping learned from the user's own correction of this item name & 0.95 \\
+    2 & Strong merchant rule (all items take the merchant's category) & 0.85 \\
+    3 & Item keyword rule, longer keywords scoring higher & $\min(0.9,\ 0.7 + \ell/100)$ \\
+    4 & Mapping learned for the merchant name & 0.70 \\
+    5 & Weak merchant hint (for example supermarket $\rightarrow$ Groceries, Extra) & 0.55 \\
+    6 & Default: Miscellaneous & 0.20 \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Dashboard and analytics}\label{sec:analytics}
+
+All figures are computed from the \texttt{transactions} and \texttt{transaction\_items} tables when a screen opens; nothing is cached or entered by hand. Amounts stay in integer paise until they are formatted for display.
+
+\subsubsection{Category spending with item allocation}
+
+A receipt may contain items from several categories. The paid transaction total is therefore allocated to items in proportion to their line amounts using the largest-remainder method. This preserves the exact paise total while allowing category analytics to reflect item-level spending. Transactions without item detail remain in their overall category. Non-zero categories are displayed as less than 0.1 percent when rounding would otherwise show zero.
+
+\begin{equation}
+  q_i = \frac{a_t\, w_i}{\sum_j w_j}, \qquad R = a_t - \sum_j \lfloor q_j \rfloor ,
+  \label{eq:allocation}
+\end{equation}
+
+\begin{equation}
+  s_i = \lfloor q_i \rfloor + \begin{cases} 1 & \text{if } i \text{ is one of the } R \text{ items with the largest } q_i - \lfloor q_i \rfloor, \\ 0 & \text{otherwise.} \end{cases}
+\end{equation}
+
+\begin{equation}
+  E_c(D) = \sum_{\text{parts } p \text{ with } d_p \in D,\ c_p = c} s_p .
+\end{equation}
+
+\subsubsection{Budget utilisation and day comparison}
+
+Monthly budget utilisation is the ratio of recorded spending to the budget. The state is normal below 90 percent, warning from 90 to 100 percent, and over budget above 100 percent; an unset budget produces no percentage. Historical months use the budget recorded for that month, not today's budget. The dashboard compares today's expenditure with yesterday's and handles a zero baseline separately.
+
+\begin{equation}
+  \text{state} = \begin{cases}
+    \text{over} & E_m > B,\\
+    \text{warning} & 10\,E_m \ge 9\,B \ \text{and}\ E_m \le B,\\
+    \text{normal} & \text{otherwise.}
+  \end{cases}
+\end{equation}
+
+\begin{equation}
+  \Delta = \frac{1}{10}\operatorname{round}\!\left(\frac{1000\,(E_0 - E_{-1})}{E_{-1}}\right)\,\% \quad \text{if } E_{-1} > 0 ,
+\end{equation}
+
+\subsubsection{Month analytics}
+
+The analytics screen supports calendar-month selection, category distribution, daily expenditure and historical trends. Calendar intensity uses a robust monthly reference so one unusually large day does not flatten the rest of the month. The selected date exposes its total and transactions. Trend periods are aggregated at an appropriate granularity, while yearly comparisons are limited to dates for which comparable history exists.
+
+\begin{equation}
+  k_d = \min\!\left(1,\ \sqrt{v_d / v_{\max}}\right),
+\end{equation}
+
+\subsubsection{Potential savings}
+
+Potential savings compares spending in user-selected goal categories with a comparable historical baseline. The baseline is expressed as a daily rate and scaled to the current period, avoiding bias from different period lengths. A reduction above the materiality threshold is labelled as estimated savings; an increase is labelled as a possible reduction, not actual savings. Insufficient history is reported explicitly, and categories are kept separate to avoid double counting.
+
+\begin{equation}
+  \hat{E}_c = 100 \cdot \operatorname{round}\!\left(\frac{E_c(\text{baseline})}{n_b} \cdot \frac{n_c}{100}\right), \qquad
+  \delta_c = \hat{E}_c - E_c(\text{current}),
+  \label{eq:expected}
+\end{equation}
+
+\begin{equation}
+  \theta_c = \max\big(10{,}000\ \text{paise},\ \operatorname{round}(0.05\,\hat{E}_c)\big),
+\end{equation}
+
+\subsection{Budgets and spending alerts}\label{sec:budget}
+
+The application provides an overall monthly budget alert at 90 percent and another when expenditure exceeds the budget. Alerts are recorded in notification history so they are not repeated for the same month and budget value. Separately, category thresholds apply only to categories the user selected as spending goals. Default monthly limits are \\Rs10,000 for Food, Clothing, Household Bills and Groceries, and \\Rs5,000 for Transport and Miscellaneous. Users may customise or restore these thresholds. Checks run after expense, receipt, recurring-payment and budget changes.
+
+
+
+\subsection{Recurring payments and reminders}\label{sec:recurring}
+
+Recurring records support rent, EMIs and subscriptions with weekly, monthly, quarterly or yearly schedules. Monthly-style calculations retain the original day as an anchor and clamp to shorter months, preventing dates from drifting after February. A due occurrence is not recorded automatically: the user chooses Paid or Skip. Paid inserts the expense and advances the due date in one transaction. Local notifications support configurable lead times from the due date to 60 days before; schedules are replaced after edits and cancelled on sign-out. Android may defer delivery, and physical-device delivery was not tested.
+
+\begin{equation}
+  \text{next}(d) = \begin{cases}
+    d + 7\ \text{days} & \text{weekly},\\
+    \big(y,\ m + k,\ \min(\alpha,\ L_{m+k})\big) & \text{monthly, quarterly, yearly},
+  \end{cases}
+\end{equation}
+
+\begin{figure}[!p]
+  \centering
+  \diagram{activity_recurring}
+  \caption[Activity diagram: recurring payment]{Activity diagram for creating a recurring payment and handling a due occurrence, including the reminder scheduling.}
+  \label{fig:act-recurring}
+\end{figure}
+
+\subsection{User interface}\label{sec:ui}
+
+The application uses a native stack for authentication and secondary screens, with Home, Scan and Profile as the primary tabs. Light and dark themes share a restrained green palette and Inter typography. The home screen summarises daily spending and budget use; History supports period, category and source filters; Analytics presents trends and savings; the Scan workflow reviews extracted fields before saving; and recurring payments expose their due dates and reminder settings. Screenshots show the emulator build and demonstration records, not personal purchases.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{subfigure}[t]{0.36\linewidth}
+    \centering\shot{home}
+    \caption{Home}
+  \end{subfigure}\hspace{1.2em}%
+  \begin{subfigure}[t]{0.36\linewidth}
+    \centering\shot{add_expense}
+    \caption{Add expense}
+  \end{subfigure}
+  \caption[Home and Add expense screens]{Home screen and the Add expense form (dark theme). The two threshold warnings use low test thresholds (\Rs 100 and \Rs 500) set for the demonstration, not the defaults.}
+  \label{fig:ui-home}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \begin{subfigure}[t]{0.36\linewidth}
+    \centering\shot{analytics_calendar}
+    \caption{Month calendar heat map}
+  \end{subfigure}\hspace{1.2em}%
+  \begin{subfigure}[t]{0.36\linewidth}
+    \centering\shot{analytics_savings}
+    \caption{Potential savings}
+  \end{subfigure}
+  \caption[Analytics screen]{Analytics screen: the calendar heat map for December 2026 and the potential-savings card for the goal categories Clothing (an estimated \Rs 3,005 below the previous 30-day pattern, with the dominant purchase day named) and Food (\Rs 1,599.50 above it). These are estimates against the previous pattern, not money saved.}
+  \label{fig:ui-analytics}
+\end{figure}
+
+\section{Testing and Evaluation}\label{ch:testing}
+% =====================================================================
+
+\subsection{Strategy}
+
+Testing was performed at three levels. Pure TypeScript functions cover money/date arithmetic, receipt parsing, categorisation, analytics, savings, alerts and reminders. Repository and service tests use Node's SQLite adapter against the same schema and migrations as the application. The installed Android emulator build was then used to check navigation, native OCR and end-to-end workflows. Type checking is run separately from the test suite.
+
+
+
+\subsection{Automated test results}
+
+The recorded run on 3 December 2026 reports 55 passing tests and no failures, with no TypeScript errors. The summary table groups coverage by subsystem; the selected cases provide representative inputs and expected outcomes, including migrations, reminder boundaries, password hashing, OCR anomalies and account deletion.
+
+\begin{table}[H]
+  \centering
+  \caption{Automated tests by area (run on 3 December 2026)}
+  \label{tab:suite}
+  \small
+  \begin{tabularx}{\linewidth}{@{}lLr@{}}
+    \toprule
+    Area & What is checked & Tests \\
+    \midrule
+    Utilities & Paise parsing and formatting, date clamping, periods, leap years, share formatting & 5 \\
+    Receipt OCR & Synthetic receipts, five real ML Kit outputs, row building, anomalies, merchant memory, missing totals & 18 \\
+    Categoriser & Rule examples from the specification, priority of learned mappings & 2 \\
+    Authentication and account & Sign-up, login, PBKDF2 vectors, recovery codes, email change, logout and deletion & 8 \\
+    Migrations & v3, v4 and v5 upgrades keep existing users and data & 3 \\
+    Onboarding & Budget, commitments and goal categories persisted; returning user skips & 1 \\
+    Expenses and dashboard & Add, edit and delete; zero baselines; database constraints & 3 \\
+    Budget and thresholds & 90/100\,\% alerts once per month; threshold defaults and warnings & 3 \\
+    Analytics, savings, history & Trends, item allocation, savings periods and statuses, history filters, month figures & 7 \\
+    Recurring payments & Due dates, reminder planning, lead times, confirm and skip & 4 \\
+    Demo data & Loads once, labelled SAMPLE, can be reset & 1 \\
+    \midrule
+    Total & & 55 \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\begin{longtable}{@{}P{1.0cm}P{3.3cm}P{3.6cm}P{3.6cm}P{1.2cm}@{}}
+  \caption{Selected test cases}\label{tab:cases}\\
+  \toprule
+  ID & Description & Input & Expected and actual & Result \\
+  \midrule
+  \endfirsthead
+  \toprule
+  ID & Description & Input & Expected and actual & Result \\
+  \midrule
+  \endhead
+  \bottomrule
+  \endfoot
+  TC1 & Monthly due date without drift & Due 31 Jan 2026, monthly, anchor 31 & 28 Feb 2026, then 31 Mar 2026 & Pass \\
+  TC2 & Missing total not filled & Kirana receipt without a total line, items 90, 145, 45 and 84 rupees & Total empty, confidence low; \Rs 364.00 offered as a suggestion only & Pass \\
+  TC3 & Budget 90\,\% alert fires once & Budget \Rs 100, spent \Rs 92, then \Rs 95, then \Rs 101 & 90\,\% alert once, none at \Rs 95, 100\,\% alert at \Rs 101 & Pass \\
+  TC4 & No budget, no alert & Budget 0, spent \Rs 101 & No alert & Pass \\
+  TC5 & Threshold strictly above & Food goal, threshold \Rs 10{,}000, spent exactly \Rs 10{,}000, then 1 paisa more & No warning, then one warning; no repeat in the same month; new month resets & Pass \\
+  TC6 & Reminder across a year boundary & Due 1 Jan 2027, 7 days before & 25 Dec 2026, 09:00 & Pass \\
+  TC7 & Reminder fallback & Now 2 Dec 2026 12:00, due 5 Dec, 7 days before & 5 Dec 2026 09:00 (``due today'') & Pass \\
+  TC8 & No reminder when overdue & Now 2 Dec 2026 12:00, due 30 Nov & No notification scheduled & Pass \\
+  TC9 & Lead-time validation & 0, 60, 61, $-1$, 1.5 days & 0 and 60 accepted; 61, $-1$, 1.5 rejected & Pass \\
+  TC10 & PBKDF2 correctness & ``password'', salt ``salt'', 1 and 2 iterations & Matches the published PBKDF2-HMAC-SHA256 vectors~\cite{rfc7914} & Pass \\
+  TC11 & Recovery code single use & Wrong code, then the right code in lower case, then the old code again & Rejected, accepted with a new code issued, rejected & Pass \\
+  TC12 & Real receipt with inclusive GST & Wrapchik ML Kit output & Total \Rs 375.00 (VERIFY), tax \Rs 9.16 marked inclusive and not added & Pass \\
+  TC13 & Kitchen order ticket & Burger Singh KOT ML Kit output & No total and no items & Pass \\
+  TC14 & Account deletion & Delete with a wrong password, then with the right one & First attempt rejected; then the user and all their transactions removed & Pass \\
+\end{longtable}
+
+\subsection{OCR evaluation on real receipts}\label{sec:ocr-eval}
+
+Five real restaurant receipts were processed through the same row-building, parsing and draft pipeline used by the application. Ground truth was read from the printed bills and expected values were asserted in the test fixtures. Four receipts yielded a correct total; the fifth was a kitchen order ticket with no payable total. Item amounts were correct for all twelve priced items. Merchant recognition was weaker because several names were stylised logos, so uncertain names were marked VERIFY or left empty. This small sample is not sufficient to claim general OCR accuracy.
+
+\begin{table}[htbp]
+  \centering
+  \caption[OCR results on five real receipts]{OCR results on five real receipts. \checkmark{} correct; V correct but tagged VERIFY; $\times$V wrong text tagged VERIFY; -- left empty; n/a not printed.}
+  \label{tab:ocreval}
+  \small
+  \begin{tabularx}{\linewidth}{@{}lLLLLL@{}}
+    \toprule
+    Field & Rominus (10 Sep) & Rominus (28 Nov) & Wrapchik & Domino's & Burger Singh KOT \\
+    \midrule
+    Merchant & $\times$V & V & $\times$V & -- & -- \\
+    Date & \checkmark & \checkmark & V & V & V \\
+    Time & V & V & -- & V & V \\
+    Total & \checkmark{} \Rs 298.00 AUTO & \checkmark{} \Rs 268.00 AUTO & V \Rs 375.00 & \checkmark{} \Rs 247.80 AUTO & -- \\
+    Subtotal & \checkmark{} \Rs 782.00 & \checkmark{} \Rs 601.00 & \checkmark{} \Rs 375.00 & -- & n/a \\
+    Tax & n/a & n/a & \checkmark{} \Rs 9.16 incl. & -- & n/a \\
+    Discount & \checkmark{} \Rs 503.80 & \checkmark{} \Rs 352.80 & n/a & -- & n/a \\
+    Charges & \checkmark{} \Rs 20.00 & \checkmark{} \Rs 20.00 & n/a & -- & n/a \\
+    Round-off & \checkmark{} $-$\Rs 0.20 & \checkmark{} $-$\Rs 0.20 & n/a & -- & n/a \\
+    Item amounts & 4/4 & 4/4 & 4/4 & -- & n/a \\
+    Payment & -- & -- & \checkmark{} Cash & -- & -- \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Manual testing on the emulator}
+
+The application was installed on a Pixel 6 Pro emulator and the principal flows were exercised on 3 December 2026 using a demonstration account. The checks covered sign-in, category suggestions, receipt capture from the gallery, OCR review, receipt cleaning, history totals, calendar expenditure, savings comparisons and recurring-payment reminder configuration.
+
+
+
+\subsection{What was not tested}\label{sec:untested}
+
+Physical-device camera and document scanning, long-term notification delivery under Android battery optimisation, the optional LLM categoriser, direct pixel inspection of the cleaned JPEG, formal usability with external participants, low-end device performance and accessibility with screen readers or large fonts were not verified. These gaps should be considered when interpreting the results.
+
+
+
+\section{Conclusion and Future Work}\label{ch:conclusion}
+% =====================================================================
+
+PrudenceMoney is a working Android application that records expenses by hand, from receipts and from recurring payments, keeps every amount in integer paise in an on-device SQLite database, and turns those records into budgets, alerts, analytics and an estimate of potential savings. The proposal's plan of a custom YOLO detector with a server-side OCR pipeline was replaced by Google's ML Kit text recognition running on the phone, combined with our own row-rebuilding and parsing rules (Section~\ref{ch:evolution}). ML Kit is a pre-trained library; the work in this project is the layout reconstruction, the receipt-specific parsing, the confidence and validation rules, and the review workflow around it. On the five real receipts we tested, no field was filled automatically with a wrong value. The 55 automated tests pass, the code type-checks cleanly, and the main flows were checked on the emulator.
+
+\subsection{Limitations}\label{sec:limitations}
+
+The receipt parser is tuned to Latin-script Indian receipts and remains sensitive to stylised merchant logos, faded paper and unlabelled totals. Categorisation is rule-based and improves through user corrections but can misclassify unfamiliar merchants. Accounts and records are local to one device; there is no cloud backup or synchronisation, and the SQLite file is not encrypted. Only Android emulator behaviour was evaluated. Savings figures depend on complete expense recording and represent comparisons, not money held in an account.
+
+
+
+\subsection{Future work}
+
+Further work includes testing camera and notification behaviour on physical devices, collecting a larger consented receipt set, measuring field-level OCR accuracy, encrypting the database with a Keystore-held key, adding export and restore, expanding script support, improving merchant learning, evaluating the optional categoriser with clear privacy controls, and conducting a usability and accessibility study.
+
+
+
+\printbibliography[heading=bibintoc]
+
+\end{document}

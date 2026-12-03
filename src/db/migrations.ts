@@ -177,7 +177,76 @@ ${V1_CATEGORIES.map(
 // v2: optional link to a receipt photo the user chose to keep (stored in app documents).
 const MIGRATION_2 = `ALTER TABLE transactions ADD COLUMN receipt_image_uri TEXT;`;
 
-export const MIGRATIONS: string[] = [MIGRATION_1, MIGRATION_2];
+// v3: per-category monthly spending-alert thresholds, and receipt charges (service /
+// delivery / packing) stored separately from tax and discount.
+// Frozen copy of the defaults at the time of this migration (₹10,000 / ₹5,000).
+const V3_DEFAULT_THRESHOLDS: [string, number][] = [
+  ['food', 1000000],
+  ['clothing', 1000000],
+  ['transport', 500000],
+  ['household_bills', 1000000],
+  ['groceries', 1000000],
+  ['miscellaneous', 500000],
+];
+const MIGRATION_3 = `
+CREATE TABLE category_thresholds (
+  user_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  category_id     TEXT NOT NULL REFERENCES categories(id),
+  threshold_paise INTEGER NOT NULL CHECK (threshold_paise > 0),
+  is_custom       INTEGER NOT NULL DEFAULT 0 CHECK (is_custom IN (0, 1)),
+  updated_at      TEXT NOT NULL,
+  PRIMARY KEY (user_id, category_id)
+);
+
+-- Existing users who had set a monthly target for a category keep it, as a custom threshold.
+INSERT INTO category_thresholds (user_id, category_id, threshold_paise, is_custom, updated_at)
+  SELECT p.user_id, p.category_id, p.monthly_target_paise, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  FROM user_category_preferences p
+  JOIN categories c ON c.id = p.category_id AND c.parent_id IS NULL
+  WHERE p.monthly_target_paise IS NOT NULL AND p.monthly_target_paise > 0;
+
+-- Defaults for everyone else; INSERT OR IGNORE never replaces a row that already exists.
+INSERT OR IGNORE INTO category_thresholds (user_id, category_id, threshold_paise, is_custom, updated_at)
+  SELECT u.id, d.column1, d.column2, 0, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  FROM users u, (VALUES ${V3_DEFAULT_THRESHOLDS.map(([id, p]) => `(${q(id)}, ${p})`).join(', ')}) d;
+
+ALTER TABLE transactions ADD COLUMN charges_paise INTEGER;
+`;
+
+// v4: display names. `username` becomes a human display name that may contain spaces and
+// need NOT be unique; the account identity is the internal `id`, and login uses the
+// unique `email`. SQLite cannot drop an inline UNIQUE constraint, so the table is rebuilt
+// with SQLite's documented procedure (create → copy → drop → rename). Every column and
+// every `id` is copied unchanged, so sessions (which store the id) and all child rows
+// (which reference users(id)) stay valid. Runs with foreign keys OFF – see runMigrations –
+// otherwise dropping the old table would cascade-delete everyone's data.
+const MIGRATION_4 = `
+CREATE TABLE users_v4 (
+  id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+  username             TEXT NOT NULL,          -- display name: spaces allowed, not unique
+  email                TEXT NOT NULL COLLATE NOCASE UNIQUE,
+  password_hash        TEXT NOT NULL,
+  password_salt        TEXT NOT NULL,
+  password_iterations  INTEGER NOT NULL,
+  recovery_hash        TEXT NOT NULL,
+  recovery_salt        TEXT NOT NULL,
+  onboarding_completed INTEGER NOT NULL DEFAULT 0,
+  created_at           TEXT NOT NULL,
+  updated_at           TEXT NOT NULL
+);
+INSERT INTO users_v4 (id, username, email, password_hash, password_salt, password_iterations,
+                      recovery_hash, recovery_salt, onboarding_completed, created_at, updated_at)
+  SELECT id, username, email, password_hash, password_salt, password_iterations,
+         recovery_hash, recovery_salt, onboarding_completed, created_at, updated_at
+  FROM users;
+DROP TABLE users;
+ALTER TABLE users_v4 RENAME TO users;
+`;
+
+export const MIGRATIONS: string[] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4];
+
+/** Migrations (0-based index) that rebuild a parent table and must run with foreign keys off. */
+const REBUILDS_PARENT_TABLE = new Set([3]);
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
@@ -185,10 +254,22 @@ export async function runMigrations(db: Db): Promise<number> {
   const row = await db.first<{ user_version: number }>('PRAGMA user_version');
   const current = row?.user_version ?? 0;
   for (let v = current; v < MIGRATIONS.length; v++) {
-    await db.transaction(async () => {
-      await db.exec(MIGRATIONS[v]);
-      await db.exec(`PRAGMA user_version = ${v + 1}`);
-    });
+    const rebuild = REBUILDS_PARENT_TABLE.has(v);
+    // PRAGMA foreign_keys is a no-op inside a transaction, so it is switched outside.
+    if (rebuild) await db.exec('PRAGMA foreign_keys = OFF');
+    try {
+      await db.transaction(async () => {
+        await db.exec(MIGRATIONS[v]);
+        if (rebuild) {
+          // Every child row must still point at an existing parent; otherwise roll back.
+          const broken = await db.all('PRAGMA foreign_key_check');
+          if (broken.length) throw new Error(`Migration ${v + 1} left ${broken.length} dangling references; rolled back`);
+        }
+        await db.exec(`PRAGMA user_version = ${v + 1}`);
+      });
+    } finally {
+      if (rebuild) await db.exec('PRAGMA foreign_keys = ON');
+    }
   }
   return MIGRATIONS.length;
 }

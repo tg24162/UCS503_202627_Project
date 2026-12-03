@@ -33,6 +33,8 @@ export function AppProvider({ db, initialUser, children }: { db: Db; initialUser
   useEffect(() => {
     let alive = true;
     if (!user) {
+      // Sign-out: drop the previous user's preferences once.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setPrefs(null);
       return;
     }

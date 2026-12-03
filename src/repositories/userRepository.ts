@@ -68,24 +68,13 @@ export const userRepository = {
     return r ? toUser(r) : null;
   },
 
-  async findCredentialsByUsername(db: Db, username: string): Promise<UserCredentialRow | null> {
-    return db.first<UserCredentialRow>('SELECT * FROM users WHERE username = ?', [username.trim()]);
-  },
-
+  /** Email is the unique login identifier (column is COLLATE NOCASE). */
   async findCredentialsByEmail(db: Db, email: string): Promise<UserCredentialRow | null> {
     return db.first<UserCredentialRow>('SELECT * FROM users WHERE email = ?', [email.trim()]);
   },
 
   async findCredentialsById(db: Db, id: number): Promise<UserCredentialRow | null> {
     return db.first<UserCredentialRow>('SELECT * FROM users WHERE id = ?', [id]);
-  },
-
-  async usernameExists(db: Db, username: string, excludeId?: number): Promise<boolean> {
-    const r = await db.first<{ n: number }>(
-      'SELECT COUNT(*) AS n FROM users WHERE username = ? AND id != ?',
-      [username.trim(), excludeId ?? -1],
-    );
-    return (r?.n ?? 0) > 0;
   },
 
   async emailExists(db: Db, email: string): Promise<boolean> {

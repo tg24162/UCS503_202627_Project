@@ -1,40 +1,60 @@
 import { Feather } from '@expo/vector-icons';
 import { usePreventRemove } from '@react-navigation/native';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Image, Modal, Pressable, StyleSheet, Switch, View } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Alert, Image, Pressable, StyleSheet, Switch, View } from 'react-native';
 import { AppText } from '../../components/AppText';
 import { Button, IconButton } from '../../components/Button';
+import { PressableScale } from '../../components/Pressables';
 import { Card } from '../../components/Card';
 import { CategoryPicker } from '../../components/CategoryPicker';
 import { ChipGroup } from '../../components/Chips';
 import { DateField } from '../../components/DateField';
 import { InfoBanner, LoadingView } from '../../components/Misc';
 import { Screen } from '../../components/Screen';
+import { Sheet } from '../../components/Sheet';
 import { TextField } from '../../components/TextField';
 import { PAYMENT_METHODS, categoryLabel, requiresSubcategory } from '../../constants/categories';
 import type { RootScreenProps } from '../../navigation/types';
-import { buildRows } from '../../ocr/rowBuilder';
+import { buildRowsDetailed } from '../../ocr/rowBuilder';
 import { parseReceipt } from '../../ocr/receiptParser';
+import type { Confidence, FieldEvidence } from '../../ocr/types';
 import { mappingRepository } from '../../repositories/mappingRepository';
+import { transactionRepository } from '../../repositories/transactionRepository';
 import { categorizeRemotely, remoteCategorizerConfigured } from '../../services/categorization/remoteCategorizer';
-import { checkBudgetAlerts } from '../../services/notificationService';
+import { checkSpendingAlerts } from '../../services/notificationService';
 import { deleteImage, keepImage } from '../../services/receiptImageStore';
 import { buildDraft, draftItemCorrected, newItemKey, saveDraft, validateDraft, type DraftItem, type ReceiptDraft } from '../../services/receiptService';
 import { useSignedIn } from '../../state/AppContext';
-import { radius, spacing } from '../../theme/theme';
+import { haptic } from '../../theme/haptics';
+import { pressScale } from '../../theme/motion';
+import { radius, spacing, type Palette } from '../../theme/theme';
 import { todayKey } from '../../utils/dates';
-import { formatINR, paiseToInput, parseAmountToPaise } from '../../utils/money';
+import { formatINR, paiseToInput, parseAmountToPaise, type Paise } from '../../utils/money';
+
+type Component = 'subtotalPaise' | 'taxPaise' | 'discountPaise' | 'chargesPaise';
+const COMPONENTS: { key: Component; field: 'subtotal' | 'tax' | 'discount' | 'charges'; label: string }[] = [
+  { key: 'subtotalPaise', field: 'subtotal', label: 'Subtotal' },
+  { key: 'taxPaise', field: 'tax', label: 'Taxes' },
+  { key: 'discountPaise', field: 'discount', label: 'Discount' },
+  { key: 'chargesPaise', field: 'charges', label: 'Charges' },
+];
 
 /**
- * Review and correct OCR results before anything is saved. Auto-detected values are
- * marked "Auto"; values the user changed are marked "Edited" (blue outline).
+ * Review and correct OCR results before anything is saved (nothing is saved without
+ * "Confirm & save"). Each detected value carries a confidence tag:
+ *   AUTO   – read from a clear label and cross-checked
+ *   VERIFY – read or inferred but not cross-checked
+ *   ENTER  – not found or not reliable, left empty for the user
+ *   EDITED – changed by the user
  */
 export function ReceiptReviewScreen({ route, navigation }: RootScreenProps<'ReceiptReview'>) {
   const { ocr, imageUri, temporary } = route.params;
   const { db, user, notifyDataChanged, theme } = useSignedIn();
   const { colors } = theme;
   const [draft, setDraft] = useState<ReceiptDraft | null>(null);
+  const [detectedParts, setDetectedParts] = useState<Record<Component, Paise | null> | null>(null);
   const [totalText, setTotalText] = useState('');
+  const [partTexts, setPartTexts] = useState<Record<Component, string>>({ subtotalPaise: '', taxPaise: '', discountPaise: '', chargesPaise: '' });
   const [amountTexts, setAmountTexts] = useState<Record<string, string>>({});
   const [pickerFor, setPickerFor] = useState<string | null>(null); // item key or 'txn'
   const [keep, setKeep] = useState(false);
@@ -42,21 +62,30 @@ export function ReceiptReviewScreen({ route, navigation }: RootScreenProps<'Rece
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [aiStatus, setAiStatus] = useState<string | null>(null);
-  const finished = useRef(false);
 
-  const rows = useMemo(() => buildRows(ocr.lines), [ocr.lines]);
+  const detailed = useMemo(() => buildRowsDetailed(ocr.lines, ocr.width), [ocr.lines, ocr.width]);
+  const rows = useMemo(() => detailed.map((r) => r.text), [detailed]);
 
   useEffect(() => {
     let alive = true;
     (async () => {
-      const mappings = await mappingRepository.listAll(db, user.id);
-      const parsed = parseReceipt(rows, todayKey());
-      const d = buildDraft(parsed, mappings);
+      const [mappings, known] = await Promise.all([mappingRepository.listAll(db, user.id), transactionRepository.receiptMerchants(db, user.id)]);
+      const parsed = parseReceipt(rows, todayKey(), { rowHeights: detailed.map((r) => r.height) });
+      const d = buildDraft(parsed, mappings, todayKey(), known);
       if (!alive) return;
       setDraft(d);
+      const parts = { subtotalPaise: d.subtotalPaise, taxPaise: d.taxPaise, discountPaise: d.discountPaise, chargesPaise: d.chargesPaise };
+      setDetectedParts(parts);
+      setPartTexts({
+        subtotalPaise: paiseToInput(parts.subtotalPaise),
+        taxPaise: paiseToInput(parts.taxPaise),
+        discountPaise: paiseToInput(parts.discountPaise),
+        chargesPaise: paiseToInput(parts.chargesPaise),
+      });
       setTotalText(paiseToInput(d.totalPaise));
-      setAmountTexts(Object.fromEntries(d.items.map((i) => [i.key, paiseToInput(i.amountPaise)])));
-      // Optional LLM pass for low-confidence items only (never blocks the workflow).
+      setAmountTexts(Object.fromEntries(d.items.map((i) => [i.key, i.amountPaise > 0 ? paiseToInput(i.amountPaise) : ''])));
+      // Optional LLM pass for low-confidence item categories only (never blocks the
+      // workflow, never touches amounts; the app works fully without it).
       const unsure = d.items.map((it, idx) => ({ it, idx })).filter(({ it }) => (it.suggestion?.confidence ?? 1) < 0.6);
       if (remoteCategorizerConfigured && unsure.length) {
         setAiStatus('Improving categories…');
@@ -78,19 +107,19 @@ export function ReceiptReviewScreen({ route, navigation }: RootScreenProps<'Rece
     return () => {
       alive = false;
     };
-  }, [db, rows, user.id]);
+  }, [db, rows, detailed, user.id]);
 
   // Leaving without saving discards the temporary photo (after confirmation).
   // `saving` is true while the confirmed receipt is being saved, which lifts the guard
   // before we navigate away programmatically.
-  usePreventRemove(!finished.current && !saving, ({ data }) => {
+  // (Discard dispatches the blocked action directly, which bypasses the guard.)
+  usePreventRemove(!saving, ({ data }) => {
     Alert.alert('Discard this receipt?', 'Nothing has been saved yet.', [
       { text: 'Keep reviewing', style: 'cancel' },
       {
         text: 'Discard',
         style: 'destructive',
         onPress: () => {
-          finished.current = true;
           if (temporary) deleteImage(imageUri);
           navigation.dispatch(data.action);
         },
@@ -98,7 +127,7 @@ export function ReceiptReviewScreen({ route, navigation }: RootScreenProps<'Rece
     ]);
   });
 
-  if (!draft) return <LoadingView label="Extracting receipt details…" />;
+  if (!draft || !detectedParts) return <LoadingView label="Extracting receipt details…" />;
 
   const update = (patch: Partial<ReceiptDraft>) => setDraft({ ...draft, ...patch });
   const updateItem = (key: string, patch: Partial<DraftItem>) =>
@@ -108,14 +137,27 @@ export function ReceiptReviewScreen({ route, navigation }: RootScreenProps<'Rece
     const key = newItemKey();
     setDraft({
       ...draft,
-      items: [...draft.items, { key, name: '', amountPaise: 0, quantity: null, unitPricePaise: null, categoryId: draft.categoryId, subcategoryId: draft.subcategoryId, suggestion: null, detected: null }],
+      items: [
+        ...draft.items,
+        { key, name: '', amountPaise: 0, quantity: null, unitPricePaise: null, categoryId: draft.categoryId, subcategoryId: draft.subcategoryId, suggestion: null, detected: null, confidence: null, flags: [] },
+      ],
     });
     setAmountTexts((a) => ({ ...a, [key]: '' }));
+  };
+  const setTotal = (paise: Paise | null) => {
+    setTotalText(paiseToInput(paise));
+    update({ totalPaise: paise });
   };
 
   const itemsSum = draft.items.reduce((s, i) => s + (i.amountPaise || 0), 0);
   const totalEdited = draft.detected.totalPaise !== draft.totalPaise;
-  const diff = draft.totalPaise ? draft.totalPaise - itemsSum : 0;
+  const merchantEdited = draft.merchant !== (draft.detected.merchant ?? '');
+  const dateEdited = draft.date !== draft.detected.date;
+  // Gap between the total and the items after applying the bill's own breakdown
+  // (tax unless already included in prices, charges, discount, round-off).
+  const adjustments =
+    (draft.taxInclusive ? 0 : draft.taxPaise ?? 0) + (draft.chargesPaise ?? 0) - (draft.discountPaise ?? 0) + (draft.roundOffPaise ?? 0);
+  const diff = draft.totalPaise ? draft.totalPaise - itemsSum - adjustments : 0;
 
   const save = async () => {
     const err = validateDraft(draft) ?? (requiresSubcategory(draft.categoryId) && !draft.subcategoryId ? 'Choose a subcategory for the transaction' : null);
@@ -129,10 +171,10 @@ export function ReceiptReviewScreen({ route, navigation }: RootScreenProps<'Rece
     try {
       if (keep) kept = await keepImage(imageUri);
       await saveDraft(db, user.id, draft, kept);
-      finished.current = true;
       if (temporary) deleteImage(imageUri);
       notifyDataChanged();
-      const alerts = await checkBudgetAlerts(db, user.id);
+      haptic.success();
+      const alerts = await checkSpendingAlerts(db, user.id);
       navigation.navigate('Main', { screen: 'Home' });
       Alert.alert('Receipt saved', `${draft.merchant} · ${formatINR(draft.totalPaise!)} added to your expenses.${alerts.length ? `\n\n${alerts[0].title}: ${alerts[0].body}` : ''}`);
     } catch (e) {
@@ -142,14 +184,7 @@ export function ReceiptReviewScreen({ route, navigation }: RootScreenProps<'Rece
     }
   };
 
-  const sourceLabel = {
-    labelled: 'Read from the "Total" line',
-    computed: 'Calculated from subtotal, tax and discount',
-    items_sum: 'Sum of the items (no total line found)',
-    largest_amount: 'Largest amount on the receipt – please check',
-    none: 'Not found – please enter it',
-  };
-
+  const f = draft.fields;
   return (
     <Screen
       footer={
@@ -164,18 +199,24 @@ export function ReceiptReviewScreen({ route, navigation }: RootScreenProps<'Rece
         <View style={{ flex: 1, marginLeft: spacing.md }}>
           <AppText variant="h2">Review receipt</AppText>
           <AppText variant="small" tone="muted">
-            {ocr.lines.length} text lines recognised in {(ocr.durationMs / 1000).toFixed(1)}s{ocr.enhanced ? ' (contrast-enhanced)' : ''}. Check and correct before saving.
+            {ocr.lines.length} text lines recognised in {(ocr.durationMs / 1000).toFixed(1)}s{ocr.enhanced ? ' (contrast-enhanced)' : ''}. Nothing is saved until you confirm.
           </AppText>
-          <View style={styles.legend}>
-            <Tag text="AUTO" bg={colors.surfaceAlt} fg={colors.textMuted} />
-            <AppText variant="caption" tone="muted" style={{ marginRight: spacing.md }}>
-              detected
-            </AppText>
-            <Tag text="EDITED" bg={colors.infoSoft} fg={colors.info} />
+        </View>
+      </View>
+      <View style={[styles.legend, { marginBottom: spacing.md }]}>
+        {(['high', 'medium', 'low'] as Confidence[]).map((c) => (
+          <View key={c} style={styles.legendItem}>
+            <ConfidenceTag confidence={c} colors={colors} />
             <AppText variant="caption" tone="muted">
-              changed by you
+              {{ high: 'read & checked', medium: 'please verify', low: 'enter manually' }[c]}
             </AppText>
           </View>
+        ))}
+        <View style={styles.legendItem}>
+          <Tag text="EDITED" bg={colors.infoSoft} fg={colors.info} />
+          <AppText variant="caption" tone="muted">
+            changed by you
+          </AppText>
         </View>
       </View>
 
@@ -189,11 +230,11 @@ export function ReceiptReviewScreen({ route, navigation }: RootScreenProps<'Rece
       {error ? <InfoBanner tone="danger" icon="alert-circle" text={error} /> : null}
 
       <Card style={{ marginBottom: spacing.lg }}>
-        <FieldTag edited={draft.merchant !== (draft.detected.merchant ?? '')} detected={!!draft.detected.merchant} />
-        <TextField label="Merchant" value={draft.merchant} onChangeText={(v) => update({ merchant: v })} edited={draft.merchant !== (draft.detected.merchant ?? '')} placeholder="Store name" />
-        <FieldTag edited={draft.date !== draft.detected.date} detected={!!draft.detected.date} />
+        <FieldTag edited={merchantEdited} ev={f.merchant} filled={!!draft.detected.merchant} />
+        <TextField label="Merchant" value={draft.merchant} onChangeText={(v) => update({ merchant: v })} edited={merchantEdited} placeholder="Store name" hint={merchantEdited ? undefined : f.merchant.evidence} />
+        <FieldTag edited={dateEdited} ev={f.date} filled={!!draft.detected.date} />
         <DateField label="Date" value={draft.date} onChange={(d) => update({ date: d })} maximumDate={todayKey()} />
-        <FieldTag edited={totalEdited} detected={draft.detected.totalPaise !== null} />
+        <FieldTag edited={totalEdited} ev={f.total} filled={draft.detected.totalPaise !== null} />
         <TextField
           label="Total paid"
           prefix="₹"
@@ -204,23 +245,55 @@ export function ReceiptReviewScreen({ route, navigation }: RootScreenProps<'Rece
             setTotalText(v);
             update({ totalPaise: parseAmountToPaise(v) });
           }}
-          hint={totalEdited ? `Detected: ${draft.detected.totalPaise !== null ? formatINR(draft.detected.totalPaise) : 'none'}` : sourceLabel[draft.totalSource]}
+          hint={totalEdited ? `Detected: ${draft.detected.totalPaise !== null ? formatINR(draft.detected.totalPaise) : 'none'}` : f.total.evidence}
           style={{ fontSize: 20, fontWeight: '700' }}
         />
-        {draft.subtotalPaise || draft.taxPaise || draft.discountPaise ? (
-          <AppText variant="small" tone="muted" style={{ marginTop: -4, marginBottom: spacing.sm }}>
-            {[
-              draft.subtotalPaise ? `Subtotal ${formatINR(draft.subtotalPaise)}` : null,
-              draft.taxPaise ? `Tax ${formatINR(draft.taxPaise)}` : null,
-              draft.discountPaise ? `Discount −${formatINR(draft.discountPaise)}` : null,
-            ].filter(Boolean).join('  ·  ')}
+        {draft.totalPaise === null && draft.suggestedTotalPaise ? (
+          <PressableScale accessibilityRole="button" onPress={() => setTotal(draft.suggestedTotalPaise)} scaleTo={pressScale.card} style={[styles.suggest, { borderColor: colors.warning, backgroundColor: colors.warningSoft }]}>
+            <Feather name="corner-down-right" size={14} color={colors.warning} />
+            <AppText variant="small" style={{ flex: 1, marginLeft: 6, color: colors.warning, fontWeight: '600' }}>
+              Use {formatINR(draft.suggestedTotalPaise)} (sum of the items) – only if it matches the receipt
+            </AppText>
+          </PressableScale>
+        ) : null}
+
+        <AppText variant="caption" tone="muted" style={{ marginTop: spacing.sm, marginBottom: 6 }}>
+          BILL BREAKDOWN{draft.taxInclusive ? ' · TAXES INCLUDED IN PRICES' : ''}
+        </AppText>
+        <View style={styles.grid}>
+          {COMPONENTS.map((c) => {
+            const edited = draft[c.key] !== detectedParts[c.key];
+            return (
+              <View key={c.key} style={styles.gridCell}>
+                <FieldTag edited={edited} ev={f[c.field]} filled={detectedParts[c.key] !== null} compact />
+                <TextField
+                  label={c.label + (c.key === 'taxPaise' && draft.taxInclusive ? ' (incl.)' : '')}
+                  prefix={c.key === 'discountPaise' ? '−₹' : '₹'}
+                  keyboardType="decimal-pad"
+                  value={partTexts[c.key]}
+                  edited={edited}
+                  placeholder="—"
+                  onChangeText={(v) => {
+                    setPartTexts((p) => ({ ...p, [c.key]: v }));
+                    update({ [c.key]: v.trim() ? parseAmountToPaise(v) : null } as Partial<ReceiptDraft>);
+                  }}
+                />
+              </View>
+            );
+          })}
+        </View>
+        {draft.roundOffPaise ? (
+          <AppText variant="caption" tone="muted" style={{ marginTop: -4 }}>
+            Round-off on the bill: {draft.roundOffPaise > 0 ? '+' : '−'}
+            {formatINR(Math.abs(draft.roundOffPaise))}
           </AppText>
         ) : null}
-        <AppText variant="caption" tone="muted" style={{ marginBottom: 6 }}>
-          PAID WITH
+
+        <AppText variant="caption" tone="muted" style={{ marginTop: spacing.md, marginBottom: 6 }}>
+          PAID WITH{draft.paymentDetected ? '' : ' · NOT PRINTED ON THE RECEIPT, PLEASE CHOOSE'}
         </AppText>
-        <ChipGroup options={PAYMENT_METHODS} value={draft.paymentMethod} onChange={(m) => update({ paymentMethod: m })} />
-        <Pressable accessibilityRole="button" onPress={() => setPickerFor('txn')} style={[styles.catRow, { borderColor: colors.border }]}>
+        <ChipGroup options={PAYMENT_METHODS} value={draft.paymentMethod} onChange={(m) => update({ paymentMethod: m, paymentDetected: true })} />
+        <PressableScale accessibilityRole="button" onPress={() => setPickerFor('txn')} scaleTo={pressScale.card} style={[styles.catRow, { borderColor: colors.border, backgroundColor: colors.surface }]}>
           <View style={{ flex: 1 }}>
             <AppText variant="caption" tone="muted">
               TRANSACTION CATEGORY
@@ -228,9 +301,9 @@ export function ReceiptReviewScreen({ route, navigation }: RootScreenProps<'Rece
             <AppText variant="bodyStrong">{categoryLabel(draft.categoryId, draft.subcategoryId)}</AppText>
           </View>
           <Feather name="edit-2" size={16} color={colors.primary} />
-        </Pressable>
+        </PressableScale>
         <AppText variant="caption" tone="faint" style={{ marginTop: 4 }}>
-          Analytics use each item's own category; this is the label shown in your history.
+          Analytics use each item’s own category; this is the label shown in your history.
         </AppText>
       </Card>
 
@@ -240,9 +313,14 @@ export function ReceiptReviewScreen({ route, navigation }: RootScreenProps<'Rece
           Items total {formatINR(itemsSum)}
         </AppText>
       </View>
+      <AppText variant="caption" tone="muted" style={{ marginBottom: spacing.sm }}>
+        {f.items.evidence}
+      </AppText>
       {draft.items.length && draft.totalPaise && diff !== 0 ? (
         <AppText variant="small" tone="muted" style={{ marginBottom: spacing.sm }}>
-          {diff > 0 ? `${formatINR(diff)} of the total is not in the items (tax, charges or missed items).` : `Items exceed the total by ${formatINR(-diff)} (discounts or a misread price).`}
+          {diff > 0
+            ? `${formatINR(diff)} of the total is not explained by the items and the breakdown (missed items or unlisted tax/charges?).`
+            : `The items and breakdown come to ${formatINR(-diff)} more than the total (unlisted discount or a misread price?).`}
         </AppText>
       ) : null}
 
@@ -252,7 +330,13 @@ export function ReceiptReviewScreen({ route, navigation }: RootScreenProps<'Rece
         return (
           <Card key={it.key} style={[styles.itemCard, corrected && { borderColor: colors.info, borderWidth: 1 }]}>
             <View style={styles.itemHead}>
-              {it.detected ? (corrected ? <Tag text="EDITED" bg={colors.infoSoft} fg={colors.info} /> : <Tag text="AUTO" bg={colors.surfaceAlt} fg={colors.textMuted} />) : <Tag text="ADDED" bg={colors.primarySoft} fg={colors.primary} />}
+              {!it.detected ? (
+                <Tag text="ADDED" bg={colors.primarySoft} fg={colors.primary} />
+              ) : corrected ? (
+                <Tag text="EDITED" bg={colors.infoSoft} fg={colors.info} />
+              ) : (
+                <ConfidenceTag confidence={it.amountPaise > 0 ? it.confidence ?? 'medium' : 'low'} colors={colors} />
+              )}
               {it.quantity ? (
                 <AppText variant="caption" tone="muted" style={{ marginLeft: spacing.sm }}>
                   Qty {it.quantity}
@@ -271,7 +355,7 @@ export function ReceiptReviewScreen({ route, navigation }: RootScreenProps<'Rece
                   prefix="₹"
                   keyboardType="decimal-pad"
                   value={amountTexts[it.key] ?? ''}
-                  placeholder="0"
+                  placeholder="Enter"
                   edited={!!it.detected && it.amountPaise !== it.detected.amountPaise}
                   onChangeText={(v) => {
                     setAmountTexts((a) => ({ ...a, [it.key]: v }));
@@ -280,7 +364,16 @@ export function ReceiptReviewScreen({ route, navigation }: RootScreenProps<'Rece
                 />
               </View>
             </View>
-            <Pressable accessibilityRole="button" onPress={() => setPickerFor(it.key)} style={styles.itemCat}>
+            {!corrected && it.flags.length ? (
+              <View style={{ marginTop: -6, marginBottom: 4 }}>
+                {it.flags.map((fl) => (
+                  <AppText key={fl} variant="caption" style={{ color: colors.warning }}>
+                    ⚠ {fl}
+                  </AppText>
+                ))}
+              </View>
+            ) : null}
+            <PressableScale accessibilityRole="button" onPress={() => setPickerFor(it.key)} scaleTo={pressScale.row} dimTo={0.7} style={[styles.itemCat, { backgroundColor: colors.surfaceAlt }]}>
               <View style={[styles.dot, { backgroundColor: colors.category[it.categoryId] }]} />
               <AppText variant="small" style={{ flex: 1, fontWeight: '600', color: catChanged ? colors.info : colors.text }}>
                 {categoryLabel(it.categoryId, it.subcategoryId)}
@@ -291,7 +384,7 @@ export function ReceiptReviewScreen({ route, navigation }: RootScreenProps<'Rece
                 </AppText>
               ) : null}
               <Feather name="chevron-down" size={16} color={colors.textMuted} style={{ marginLeft: 6 }} />
-            </Pressable>
+            </PressableScale>
           </Card>
         );
       })}
@@ -322,23 +415,19 @@ export function ReceiptReviewScreen({ route, navigation }: RootScreenProps<'Rece
         </Card>
       ) : null}
 
-      <Modal visible={pickerFor !== null} transparent animationType="slide" onRequestClose={() => setPickerFor(null)} statusBarTranslucent>
-        <View style={[styles.backdrop, { backgroundColor: colors.overlay }]}>
-          <View style={[styles.sheet, { backgroundColor: colors.background }]}>
-            <AppText variant="h2" style={{ marginBottom: spacing.md }}>
-              {pickerFor === 'txn' ? 'Transaction category' : `Category for ${draft.items.find((i) => i.key === pickerFor)?.name || 'item'}`}
-            </AppText>
-            {pickerFor ? (
-              <CategoryPicker
-                categoryId={pickerFor === 'txn' ? draft.categoryId : draft.items.find((i) => i.key === pickerFor)?.categoryId ?? null}
-                subcategoryId={pickerFor === 'txn' ? draft.subcategoryId : draft.items.find((i) => i.key === pickerFor)?.subcategoryId ?? null}
-                onChange={(c, s) => (pickerFor === 'txn' ? update({ categoryId: c, subcategoryId: s }) : updateItem(pickerFor, { categoryId: c, subcategoryId: s }))}
-              />
-            ) : null}
-            <Button title="Done" onPress={() => setPickerFor(null)} style={{ marginTop: spacing.md }} />
-          </View>
-        </View>
-      </Modal>
+      <Sheet visible={pickerFor !== null} onClose={() => setPickerFor(null)}>
+        <AppText variant="h2" style={{ marginBottom: spacing.md }}>
+          {pickerFor === 'txn' ? 'Transaction category' : `Category for ${draft.items.find((i) => i.key === pickerFor)?.name || 'item'}`}
+        </AppText>
+        {pickerFor ? (
+          <CategoryPicker
+            categoryId={pickerFor === 'txn' ? draft.categoryId : draft.items.find((i) => i.key === pickerFor)?.categoryId ?? null}
+            subcategoryId={pickerFor === 'txn' ? draft.subcategoryId : draft.items.find((i) => i.key === pickerFor)?.subcategoryId ?? null}
+            onChange={(c, s) => (pickerFor === 'txn' ? update({ categoryId: c, subcategoryId: s }) : updateItem(pickerFor, { categoryId: c, subcategoryId: s }))}
+          />
+        ) : null}
+        <Button title="Done" onPress={() => setPickerFor(null)} style={{ marginTop: spacing.md }} />
+      </Sheet>
     </Screen>
   );
 }
@@ -355,26 +444,34 @@ function Tag({ text, bg, fg }: { text: string; bg: string; fg: string }) {
   );
 }
 
-function FieldTag({ edited, detected }: { edited: boolean; detected: boolean }) {
+function ConfidenceTag({ confidence, colors }: { confidence: Confidence; colors: Palette }) {
+  if (confidence === 'high') return <Tag text="AUTO" bg={colors.positiveSoft} fg={colors.positive} />;
+  if (confidence === 'medium') return <Tag text="VERIFY" bg={colors.warningSoft} fg={colors.warning} />;
+  return <Tag text="ENTER" bg={colors.dangerSoft} fg={colors.danger} />;
+}
+
+function FieldTag({ edited, ev, filled, compact }: { edited: boolean; ev: FieldEvidence; filled: boolean; compact?: boolean }) {
   const { colors } = useSignedIn().theme;
   return (
-    <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginBottom: -18, zIndex: 1 }}>
-      {edited ? <Tag text="EDITED" bg={colors.infoSoft} fg={colors.info} /> : detected ? <Tag text="AUTO" bg={colors.surfaceAlt} fg={colors.textMuted} /> : <Tag text="NOT FOUND" bg={colors.warningSoft} fg={colors.warning} />}
+    <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginBottom: compact ? -16 : -18, zIndex: 1 }}>
+      {edited ? <Tag text="EDITED" bg={colors.infoSoft} fg={colors.info} /> : <ConfidenceTag confidence={filled ? ev.confidence : 'low'} colors={colors} />}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  top: { flexDirection: 'row', marginBottom: spacing.lg },
+  top: { flexDirection: 'row', marginBottom: spacing.md },
   thumb: { width: 72, height: 96, borderRadius: radius.sm, borderWidth: StyleSheet.hairlineWidth },
-  legend: { flexDirection: 'row', alignItems: 'center', marginTop: spacing.sm, flexWrap: 'wrap' },
+  legend: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', rowGap: 6 },
+  legendItem: { flexDirection: 'row', alignItems: 'center', marginRight: spacing.md },
+  suggest: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: radius.sm, padding: spacing.sm, marginTop: -4, marginBottom: spacing.sm },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -spacing.xs },
+  gridCell: { width: '50%', paddingHorizontal: spacing.xs },
   catRow: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: radius.md, padding: spacing.md, marginTop: spacing.sm },
-  itemsHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.sm },
+  itemsHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 },
   itemCard: { marginBottom: spacing.md, paddingBottom: spacing.sm },
   itemHead: { flexDirection: 'row', alignItems: 'center', marginBottom: spacing.sm },
-  itemCat: { flexDirection: 'row', alignItems: 'center', marginTop: -4, paddingVertical: 6 },
+  itemCat: { flexDirection: 'row', alignItems: 'center', marginTop: -4, paddingVertical: 8, paddingHorizontal: spacing.md, borderRadius: radius.sm },
   dot: { width: 10, height: 10, borderRadius: 5, marginRight: spacing.sm },
   rawToggle: { alignSelf: 'center', paddingVertical: spacing.lg },
-  backdrop: { flex: 1, justifyContent: 'flex-end' },
-  sheet: { borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, padding: spacing.xl, paddingBottom: spacing.xxxl },
 });

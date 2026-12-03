@@ -1,18 +1,20 @@
 import { Feather } from '@expo/vector-icons';
 import React, { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { AppText } from '../../components/AppText';
 import { Button, IconButton } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { Chip } from '../../components/Chips';
 import { DateField } from '../../components/DateField';
-import { InfoBanner } from '../../components/Misc';
+import { FadeIn, InfoBanner, ProgressBar } from '../../components/Misc';
+import { SelectRow } from '../../components/SelectRow';
 import { Screen } from '../../components/Screen';
 import { TextField } from '../../components/TextField';
 import { CATEGORIES, RECURRING_KINDS, type CategoryId, type RecurringKind } from '../../constants/categories';
 import { onboardingService, type OnboardingRecurring } from '../../services/onboardingService';
 import { requestNotificationPermission, syncRecurringReminders } from '../../services/notificationService';
 import { useSignedIn } from '../../state/AppContext';
+import { haptic } from '../../theme/haptics';
 import { radius, spacing } from '../../theme/theme';
 import { addDays, formatDate, todayKey } from '../../utils/dates';
 import { formatINR, parseAmountToPaise } from '../../utils/money';
@@ -85,6 +87,7 @@ export function OnboardingScreen() {
         await requestNotificationPermission();
         await syncRecurringReminders(db, user.id);
       }
+      haptic.success();
       await refreshUser(); // onboardingCompleted → navigator switches to the dashboard
     } catch (e) {
       setError((e as Error).message);
@@ -106,9 +109,11 @@ export function OnboardingScreen() {
         </View>
       }
     >
-      <View style={styles.progress}>
+      <View style={styles.progress} accessible accessibilityLabel={`Step ${step + 1} of ${STEPS.length}`}>
         {STEPS.map((s, i) => (
-          <View key={s} style={[styles.dot, { backgroundColor: i <= step ? colors.primary : colors.border, flex: 1 }]} />
+          <View key={s} style={{ flex: 1 }}>
+            <ProgressBar percent={i <= step ? 100 : 0} color={colors.primary} height={4} />
+          </View>
         ))}
       </View>
       <AppText variant="overline" tone="primary">
@@ -116,7 +121,7 @@ export function OnboardingScreen() {
       </AppText>
 
       {step === 0 ? (
-        <View>
+        <FadeIn key="s0">
           <AppText variant="h1" style={styles.q}>
             What is your approximate monthly spending budget?
           </AppText>
@@ -126,6 +131,7 @@ export function OnboardingScreen() {
           <TextField
             label="Monthly budget (INR)"
             prefix="₹"
+            size="large"
             value={budget}
             onChangeText={setBudget}
             keyboardType="decimal-pad"
@@ -138,11 +144,11 @@ export function OnboardingScreen() {
               <Chip key={v} label={formatINR(v * 100)} selected={budget === String(v)} onPress={() => setBudget(String(v))} />
             ))}
           </View>
-        </View>
+        </FadeIn>
       ) : null}
 
       {step === 1 ? (
-        <View>
+        <FadeIn key="s1">
           <AppText variant="h1" style={styles.q}>
             Do you have recurring payments?
           </AppText>
@@ -179,43 +185,39 @@ export function OnboardingScreen() {
               </View>
             </>
           ) : null}
-        </View>
+        </FadeIn>
       ) : null}
 
       {step === 2 ? (
-        <View>
+        <FadeIn key="s2">
           <AppText variant="h1" style={styles.q}>
             Are there any categories where you would like to reduce or avoid spending?
           </AppText>
           <AppText tone="muted" style={{ marginBottom: spacing.lg }}>
-            Select any that apply. We will highlight spending in these categories – expenses are never blocked.
+            Select any that apply. You will get one warning a month if spending in a selected category goes above its alert threshold (₹10,000 for most, ₹5,000 for Transport and Miscellaneous; change them later in Profile). Expenses are never blocked.
           </AppText>
           {CATEGORIES.map((c) => {
             const on = restricted.includes(c.id);
             return (
-              <Pressable
+              <SelectRow
                 key={c.id}
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked: on }}
-                onPress={() => setRestricted((r) => (on ? r.filter((x) => x !== c.id) : [...r, c.id]))}
-                style={[styles.option, { borderColor: on ? colors.primary : colors.border, backgroundColor: on ? colors.primarySoft : colors.surface }]}
-              >
-                <Feather name={c.icon as keyof typeof Feather.glyphMap} size={18} color={colors.category[c.id]} style={{ width: 28 }} />
-                <AppText style={{ flex: 1 }}>{c.name}</AppText>
-                <Feather name={on ? 'check-circle' : 'circle'} size={20} color={on ? colors.primary : colors.textFaint} />
-              </Pressable>
+                title={c.name}
+                categoryId={c.id}
+                selected={on}
+                onToggle={() => setRestricted((r) => (on ? r.filter((x) => x !== c.id) : [...r, c.id]))}
+              />
             );
           })}
-        </View>
+        </FadeIn>
       ) : null}
 
       {step === 3 ? (
-        <View>
+        <FadeIn key="s3">
           <View style={[styles.doneIcon, { backgroundColor: colors.primarySoft }]}>
             <Feather name="check" size={30} color={colors.primary} />
           </View>
           <AppText variant="h1" style={[styles.q, { textAlign: 'center' }]}>
-            You're all set, {user.username}
+            You’re all set, {user.username}
           </AppText>
           <Card style={{ marginTop: spacing.lg }}>
             <Summary label="Monthly budget" value={budgetPaise ? formatINR(budgetPaise) : 'Not set'} />
@@ -229,7 +231,7 @@ export function OnboardingScreen() {
             />
           </Card>
           {error ? <View style={{ marginTop: spacing.md }}><InfoBanner tone="danger" icon="alert-circle" text={error} /></View> : null}
-        </View>
+        </FadeIn>
       ) : null}
     </Screen>
   );

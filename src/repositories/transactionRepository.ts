@@ -27,6 +27,7 @@ interface TxnRow {
   subtotal_paise: number | null;
   tax_paise: number | null;
   discount_paise: number | null;
+  charges_paise: number | null;
   receipt_image_uri: string | null;
   item_count: number;
   created_at: string;
@@ -66,6 +67,7 @@ const toTxn = (r: TxnRow): Transaction => ({
   subtotalPaise: r.subtotal_paise,
   taxPaise: r.tax_paise,
   discountPaise: r.discount_paise,
+  chargesPaise: r.charges_paise ?? null,
   receiptImageUri: r.receipt_image_uri ?? null,
   itemCount: r.item_count ?? 0,
   createdAt: r.created_at,
@@ -117,12 +119,12 @@ export const transactionRepository = {
       const r = await db.run(
         `INSERT INTO transactions (user_id, title, amount_paise, category_id, subcategory_id, txn_date, txn_time,
            payment_method, description, source, recurring_payment_id, subtotal_paise, tax_paise, discount_paise,
-           receipt_image_uri, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           charges_paise, receipt_image_uri, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [userId, input.title.trim(), input.amountPaise, input.categoryId, input.subcategoryId, input.date,
           input.time ?? null, input.paymentMethod, input.description?.trim() || null, input.source,
           input.recurringPaymentId ?? null, input.subtotalPaise ?? null, input.taxPaise ?? null,
-          input.discountPaise ?? null, input.receiptImageUri ?? null, now, now],
+          input.discountPaise ?? null, input.chargesPaise ?? null, input.receiptImageUri ?? null, now, now],
       );
       id = r.lastInsertRowId;
       await insertItems(db, id, items);
@@ -244,6 +246,22 @@ export const transactionRepository = {
       [userId, from, to],
     );
     return new Map(rows.map((r) => [r.d, r.total]));
+  },
+
+  /** Date of the user's earliest recorded transaction (when their tracked history starts). */
+  /** Store names of the user's saved receipts (most used first), for merchant matching. */
+  async receiptMerchants(db: Db, userId: number, limit = 200): Promise<string[]> {
+    const rows = await db.all<{ title: string }>(
+      `SELECT title FROM transactions WHERE user_id = ? AND source = 'ocr'
+       GROUP BY lower(title) ORDER BY COUNT(*) DESC, MAX(created_at) DESC LIMIT ?`,
+      [userId, limit],
+    );
+    return rows.map((r) => r.title);
+  },
+
+  async firstDate(db: Db, userId: number): Promise<DateKey | null> {
+    const r = await db.first<{ d: string | null }>('SELECT MIN(txn_date) AS d FROM transactions WHERE user_id = ?', [userId]);
+    return r?.d ?? null;
   },
 
   async count(db: Db, userId: number, source?: TransactionSource): Promise<number> {

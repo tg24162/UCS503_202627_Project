@@ -1,15 +1,16 @@
+import { Feather } from '@expo/vector-icons';
 import React, { useState } from 'react';
 import { Alert, StyleSheet, Switch, View } from 'react-native';
 import { AppText } from '../../components/AppText';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { SegmentedControl } from '../../components/Chips';
-import { Divider, ListItem } from '../../components/Misc';
+import { HeroSurface } from '../../components/HeroSurface';
+import { Divider, FadeIn, ListItem } from '../../components/Misc';
 import { Screen } from '../../components/Screen';
 import { categoryName } from '../../constants/categories';
 import { useAsyncData } from '../../hooks/useAsyncData';
 import { LANGUAGES } from '../../i18n';
-import type { RootScreenProps } from '../../navigation/types';
 import { budgetRepository, categoryPreferenceRepository } from '../../repositories/budgetRepository';
 import { recurringRepository } from '../../repositories/recurringRepository';
 import { demoDataService } from '../../services/demoDataService';
@@ -89,43 +90,54 @@ export function ProfileScreen({ navigation }: Props) {
 
   return (
     <Screen edges={['top']}>
-      <AppText variant="h1" style={{ marginTop: spacing.sm, marginBottom: spacing.lg }}>
-        Profile & settings
-      </AppText>
+      <FadeIn>
+        <AppText variant="h1" accessibilityRole="header" style={{ marginTop: spacing.sm, marginBottom: spacing.lg }}>
+          Profile & settings
+        </AppText>
+      </FadeIn>
 
-      <Card style={styles.profile}>
-        <View style={[styles.avatar, { backgroundColor: colors.primary }]}>
-          <AppText style={{ color: colors.onPrimary, fontSize: 22, fontWeight: '700' }}>{user.username.slice(0, 1).toUpperCase()}</AppText>
-        </View>
-        <View style={{ flex: 1, marginLeft: spacing.md }}>
-          <AppText variant="h2">{user.username}</AppText>
-          <AppText tone="muted">{user.email}</AppText>
-          <AppText variant="caption" tone="faint">
-            Member since {formatTimestamp(user.createdAt)} · local account
-          </AppText>
-        </View>
-      </Card>
+      <FadeIn index={1}>
+        <Card style={styles.profile} onPress={() => navigation.navigate('ChangeUsername')} accessibilityLabel={`${user.username}, ${user.email}. Edit display name.`}>
+          <HeroSurface style={styles.avatar}>
+            <AppText style={{ color: colors.onHero, fontSize: 22, fontWeight: '700' }}>{initialOf(user.username)}</AppText>
+          </HeroSurface>
+          <View style={{ flex: 1, marginLeft: spacing.md }}>
+            <AppText variant="h2" numberOfLines={2}>
+              {user.username}
+            </AppText>
+            <AppText tone="muted" numberOfLines={1}>
+              {user.email}
+            </AppText>
+            <AppText variant="caption" tone="faint" style={{ marginTop: 2 }}>
+              Member since {formatTimestamp(user.createdAt)} · local account
+            </AppText>
+          </View>
+          <Feather name="edit-2" size={16} color={colors.textFaint} />
+        </Card>
+      </FadeIn>
 
       <Section title="Account">
-        <ListItem icon="user" title="Change username" onPress={() => navigation.navigate('ChangeUsername')} />
-        <Divider />
+        <ListItem icon="user" title="Display name" subtitle={user.username} onPress={() => navigation.navigate('ChangeUsername')} />
+        <Divider inset={46} />
         <ListItem icon="lock" title="Change password" onPress={() => navigation.navigate('ChangePassword')} />
       </Section>
 
       <Section title="Financial settings">
         <ListItem icon="sliders" title="Monthly budget" subtitle={data ? (data.budget ? formatINR(data.budget) : 'Not set') : ' '} onPress={() => navigation.navigate('Budget')} />
-        <Divider />
+        <Divider inset={46} />
         <ListItem icon="repeat" title="Recurring payments" subtitle={data ? `${data.recurring.length} active` : ' '} onPress={() => navigation.navigate('RecurringList')} />
-        <Divider />
+        <Divider inset={46} />
         <ListItem
           icon="target"
           title="Spending goals"
           subtitle={data ? (data.restricted.length ? `Reduce: ${data.restricted.map((r) => categoryName(r.categoryId)).join(', ')}` : 'No categories selected') : ' '}
           onPress={() => navigation.navigate('CategoryPreferences')}
         />
-        <Divider />
+        <Divider inset={46} />
+        <ListItem icon="bell" title="Category alert thresholds" subtitle="Monthly warning amount per category" onPress={() => navigation.navigate('CategoryThresholds')} />
+        <Divider inset={46} />
         <ListItem icon="list" title="Transaction history" onPress={() => navigation.navigate('TransactionHistory')} />
-        <Divider />
+        <Divider inset={46} />
         <ListItem icon="pie-chart" title="Analytics" onPress={() => navigation.navigate('Analytics')} />
       </Section>
 
@@ -160,16 +172,16 @@ export function ProfileScreen({ navigation }: Props) {
           icon="bell"
           title="Budget alerts"
           subtitle="At 90% and when the budget is exceeded"
-          right={<Switch value={prefs?.notifyBudget ?? true} onValueChange={(v) => toggleNotify('notifyBudget', v)} trackColor={{ true: colors.primary, false: colors.border }} thumbColor="#fff" />}
+          right={<Switch value={prefs?.notifyBudget ?? true} onValueChange={(v) => toggleNotify('notifyBudget', v)} trackColor={{ true: colors.primary, false: colors.surfaceAlt }} thumbColor={theme.dark ? colors.text : colors.onPrimary} />}
         />
-        <Divider />
+        <Divider inset={46} />
         <ListItem
           icon="clock"
           title="Payment reminders"
           subtitle="One day before a recurring payment is due"
-          right={<Switch value={prefs?.notifyRecurring ?? true} onValueChange={(v) => toggleNotify('notifyRecurring', v)} trackColor={{ true: colors.primary, false: colors.border }} thumbColor="#fff" />}
+          right={<Switch value={prefs?.notifyRecurring ?? true} onValueChange={(v) => toggleNotify('notifyRecurring', v)} trackColor={{ true: colors.primary, false: colors.surfaceAlt }} thumbColor={theme.dark ? colors.text : colors.onPrimary} />}
         />
-        <Divider />
+        <Divider inset={46} />
         <ListItem
           icon="send"
           title="Send a test notification"
@@ -211,10 +223,16 @@ export function ProfileScreen({ navigation }: Props) {
   );
 }
 
+/** First visible character of a name, safe for emoji and non-Latin scripts. */
+function initialOf(name: string): string {
+  const first = Array.from(name.trim())[0] ?? '?';
+  return first.toLocaleUpperCase();
+}
+
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <View style={{ marginTop: spacing.lg }}>
-      <AppText variant="overline" tone="muted" style={{ marginBottom: spacing.sm }}>
+    <View style={{ marginTop: spacing.xl }}>
+      <AppText variant="overline" tone="muted" accessibilityRole="header" style={{ marginBottom: spacing.sm, marginLeft: spacing.xs }}>
         {title.toUpperCase()}
       </AppText>
       <Card style={{ paddingVertical: spacing.xs }}>{children}</Card>
@@ -224,5 +242,5 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 const styles = StyleSheet.create({
   profile: { flexDirection: 'row', alignItems: 'center' },
-  avatar: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center' },
+  avatar: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
 });

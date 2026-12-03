@@ -56,10 +56,12 @@ export interface TransactionInput {
   subtotalPaise?: Paise | null;
   taxPaise?: Paise | null;
   discountPaise?: Paise | null;
+  /** receipt service / delivery / packing charges */
+  chargesPaise?: Paise | null;
   receiptImageUri?: string | null;
 }
 
-export interface Transaction extends Required<Omit<TransactionInput, 'time' | 'description' | 'recurringPaymentId' | 'subtotalPaise' | 'taxPaise' | 'discountPaise' | 'receiptImageUri'>> {
+export interface Transaction extends Required<Omit<TransactionInput, 'time' | 'description' | 'recurringPaymentId' | 'subtotalPaise' | 'taxPaise' | 'discountPaise' | 'chargesPaise' | 'receiptImageUri'>> {
   receiptImageUri: string | null;
   id: number;
   userId: number;
@@ -69,6 +71,7 @@ export interface Transaction extends Required<Omit<TransactionInput, 'time' | 'd
   subtotalPaise: Paise | null;
   taxPaise: Paise | null;
   discountPaise: Paise | null;
+  chargesPaise: Paise | null;
   itemCount: number;
   createdAt: string;
   updatedAt: string;

@@ -1,41 +1,43 @@
 import React from 'react';
-import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useTheme } from '../state/AppContext';
-import { radius, spacing } from '../theme/theme';
+import { pressScale } from '../theme/motion';
+import { elevation, radius, spacing } from '../theme/theme';
+import { PressableScale } from './Pressables';
 
+/**
+ * The one surface container. Light mode: white on warm paper with a soft shadow and no
+ * outline. Dark mode: a lighter layer with a hairline border (shadows don't read on dark).
+ * `onPress` makes the whole card tactile (spring compression) – only use it when the
+ * card genuinely leads somewhere.
+ */
 export function Card({
   children,
   style,
   onPress,
   accessibilityLabel,
+  flat,
 }: {
   children: React.ReactNode;
   style?: StyleProp<ViewStyle>;
   onPress?: () => void;
   accessibilityLabel?: string;
+  /** no shadow (for cards nested in other surfaces or tinted banners) */
+  flat?: boolean;
 }) {
-  const { colors, dark } = useTheme();
+  const theme = useTheme();
+  const { colors, dark } = theme;
   const base = [
     styles.card,
-    {
-      backgroundColor: colors.surface,
-      borderColor: colors.border,
-      shadowColor: colors.shadow,
-      shadowOpacity: dark ? 0 : 0.06,
-      elevation: dark ? 0 : 1,
-    },
+    { backgroundColor: colors.surface, borderColor: dark ? colors.border : 'transparent' },
+    !flat && elevation(theme, 1),
     style,
   ];
   if (!onPress) return <View style={base}>{children}</View>;
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      onPress={onPress}
-      style={({ pressed }) => [...base, pressed && { opacity: 0.92, transform: [{ scale: 0.995 }] }]}
-    >
+    <PressableScale accessibilityRole="button" accessibilityLabel={accessibilityLabel} onPress={onPress} scaleTo={pressScale.card} style={base}>
       {children}
-    </Pressable>
+    </PressableScale>
   );
 }
 
@@ -44,7 +46,5 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
     borderWidth: StyleSheet.hairlineWidth,
     padding: spacing.lg,
-    shadowOffset: { width: 0, height: 2 },
-    shadowRadius: 8,
   },
 });

@@ -2,6 +2,7 @@ import type { Db } from '../db/types';
 import { userRepository } from '../repositories/userRepository';
 import type { User } from '../types/models';
 import {
+  normalizeDisplayName,
   validateConfirm,
   validateEmail,
   validateNewPassword,
@@ -45,8 +46,11 @@ export interface SignUpInput {
   confirmPassword: string;
 }
 
+/**
+ * Login identifies the account by its unique email. The display name ("username") is
+ * not an identifier: it may contain spaces and several accounts may share it.
+ */
 export interface LoginInput {
-  username: string;
   email: string;
   password: string;
 }
@@ -65,9 +69,7 @@ export const authService = {
       ['confirmPassword', validateConfirm(input.password, input.confirmPassword)],
     ]);
 
-    if (await userRepository.usernameExists(db, input.username)) {
-      throw new AuthError('This username is already taken', 'username');
-    }
+    // Display names are deliberately NOT checked for uniqueness; email is the unique key.
     if (await userRepository.emailExists(db, input.email)) {
       throw new AuthError('An account with this email already exists', 'email');
     }
@@ -77,7 +79,7 @@ export const authService = {
     const rc = await hashSecret(normalizeRecoveryCode(recoveryCode), undefined, pw.iterations);
 
     const user = await userRepository.create(db, {
-      username: input.username.trim(),
+      username: normalizeDisplayName(input.username),
       email: input.email.trim().toLowerCase(),
       passwordHash: pw.hash,
       passwordSalt: pw.salt,
@@ -90,16 +92,12 @@ export const authService = {
 
   async logIn(db: Db, input: LoginInput): Promise<User> {
     checkAll([
-      ['username', input.username.trim() ? null : 'Enter your username'],
       ['email', validateEmail(input.email)],
       ['password', input.password ? null : 'Enter your password'],
     ]);
 
-    const row = await userRepository.findCredentialsByUsername(db, input.username);
-    if (!row) throw new AuthError('No account found with this username', 'username');
-    if (row.email.toLowerCase() !== input.email.trim().toLowerCase()) {
-      throw new AuthError('This email does not match the username', 'email');
-    }
+    const row = await userRepository.findCredentialsByEmail(db, input.email);
+    if (!row) throw new AuthError('No account found with this email address', 'email');
     const ok = await verifySecret(input.password, row.password_hash, row.password_salt, row.password_iterations);
     if (!ok) throw new AuthError('Incorrect password', 'password');
     const user = await userRepository.getById(db, row.id);
@@ -154,12 +152,10 @@ export const authService = {
     await userRepository.updatePassword(db, userId, pw.hash, pw.salt, pw.iterations);
   },
 
+  /** Changes the display name. Duplicates of other accounts' names are allowed. */
   async changeUsername(db: Db, userId: number, username: string): Promise<void> {
     check('username', validateUsername(username));
-    if (await userRepository.usernameExists(db, username, userId)) {
-      throw new AuthError('This username is already taken', 'username');
-    }
-    await userRepository.updateUsername(db, userId, username);
+    await userRepository.updateUsername(db, userId, normalizeDisplayName(username));
   },
 
   async deleteAccount(db: Db, userId: number, password: string): Promise<void> {

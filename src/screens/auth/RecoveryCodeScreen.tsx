@@ -36,7 +36,10 @@ export function RecoveryCodeScreen({ route, navigation }: RootScreenProps<'Recov
       title={user ? 'Account created' : 'Password updated'}
       subtitle="Save this recovery code. It is the only way to reset your password on this device."
     >
-      <View style={[styles.codeBox, { borderColor: theme.colors.primary, backgroundColor: theme.colors.primarySoft }]}>
+      <View style={[styles.codeBox, { borderColor: theme.colors.primary + '55', backgroundColor: theme.colors.primarySoft }]} accessible accessibilityLabel={`Recovery code ${code.split('').join(' ')}`}>
+        <AppText variant="overline" tone="muted" style={{ marginBottom: spacing.sm }}>
+          RECOVERY CODE
+        </AppText>
         <AppText selectable style={[styles.code, { color: theme.colors.primary }]}>
           {code}
         </AppText>

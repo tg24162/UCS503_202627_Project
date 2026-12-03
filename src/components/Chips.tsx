@@ -1,10 +1,17 @@
 import { Feather } from '@expo/vector-icons';
-import React from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, Pressable, StyleSheet, View } from 'react-native';
 import { useTheme } from '../state/AppContext';
-import { radius, spacing } from '../theme/theme';
+import { haptic } from '../theme/haptics';
+import { pressScale, spring, springs } from '../theme/motion';
+import { FONT_FAMILY, radius, spacing } from '../theme/theme';
 import { AppText } from './AppText';
+import { PressableScale } from './Pressables';
 
+/**
+ * Selectable pill. Selected: filled with its accent colour (category colour or brand),
+ * unselected: quiet outline. Compresses on press.
+ */
 export function Chip({
   label,
   selected,
@@ -20,27 +27,28 @@ export function Chip({
 }) {
   const { colors } = useTheme();
   const accent = color ?? colors.primary;
+  // onPrimary is white in light mode and near-black in dark mode, which keeps contrast
+  // on both the deep light-mode accents and the lighter dark-mode ones.
+  const fg = selected ? colors.onPrimary : colors.text;
   return (
-    <Pressable
+    <PressableScale
       accessibilityRole="button"
       accessibilityState={{ selected }}
       onPress={onPress}
-      style={({ pressed }) => [
+      scaleTo={pressScale.button}
+      style={[
         styles.chip,
         {
           backgroundColor: selected ? accent : colors.surface,
           borderColor: selected ? accent : colors.border,
-          opacity: pressed ? 0.8 : 1,
         },
       ]}
     >
-      {icon ? (
-        <Feather name={icon} size={14} color={selected ? colors.onPrimary : colors.textMuted} style={{ marginRight: 6 }} />
-      ) : null}
-      <AppText variant="small" style={{ color: selected ? colors.onPrimary : colors.text, fontWeight: selected ? '600' : '400' }}>
+      {icon ? <Feather name={icon} size={14} color={selected ? fg : colors.textMuted} style={{ marginRight: 6 }} /> : null}
+      <AppText variant="small" style={{ color: fg, fontWeight: selected ? '600' : '500' }}>
         {label}
       </AppText>
-    </Pressable>
+    </PressableScale>
   );
 }
 
@@ -68,6 +76,10 @@ export function ChipGroup<T extends string>({
   );
 }
 
+/**
+ * Segmented control with a sliding thumb. The thumb springs to the selected segment on
+ * the native driver; labels change weight/colour instantly so the state is never ambiguous.
+ */
 export function SegmentedControl<T extends string>({
   options,
   value,
@@ -77,20 +89,65 @@ export function SegmentedControl<T extends string>({
   value: T;
   onChange: (v: T) => void;
 }) {
-  const { colors } = useTheme();
+  const { colors, dark } = useTheme();
+  const [width, setWidth] = useState(0);
+  const index = Math.max(0, options.findIndex((o) => o.id === value));
+  const [x] = useState(() => new Animated.Value(0));
+  const seg = options.length ? (width - 6) / options.length : 0;
+  const placed = useRef(false);
+
+  useEffect(() => {
+    if (!seg) return;
+    if (!placed.current) {
+      // First layout: put the thumb in place without animating from the left edge.
+      x.setValue(index * seg);
+      placed.current = true;
+    } else {
+      spring(x, index * seg, springs.snappy).start();
+    }
+  }, [index, seg, x]);
+
   return (
-    <View style={[styles.segment, { backgroundColor: colors.surfaceAlt }]}>
+    <View
+      accessibilityRole="tablist"
+      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+      style={[styles.segment, { backgroundColor: colors.surfaceAlt }]}
+    >
+      {seg > 0 ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.thumb,
+            {
+              width: seg,
+              backgroundColor: dark ? colors.primarySoft : colors.surface,
+              borderColor: dark ? colors.primary + '55' : 'transparent',
+              transform: [{ translateX: x }],
+            },
+          ]}
+        />
+      ) : null}
       {options.map((o) => {
         const active = o.id === value;
         return (
           <Pressable
             key={o.id}
             accessibilityRole="tab"
+            accessibilityLabel={o.name}
             accessibilityState={{ selected: active }}
-            onPress={() => onChange(o.id)}
-            style={[styles.segItem, active && { backgroundColor: colors.surface, elevation: 1 }]}
+            onPress={() => {
+              if (!active) {
+                haptic.select();
+                onChange(o.id);
+              }
+            }}
+            style={styles.segItem}
           >
-            <AppText variant="small" style={{ fontWeight: active ? '600' : '400', color: active ? colors.text : colors.textMuted }}>
+            <AppText
+              variant="small"
+              numberOfLines={1}
+              style={{ fontFamily: FONT_FAMILY, fontWeight: active ? '600' : '500', color: active ? (dark ? colors.primary : colors.text) : colors.textMuted }}
+            >
               {o.name}
             </AppText>
           </Pressable>
@@ -104,8 +161,8 @@ const styles = StyleSheet.create({
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: spacing.md,
-    paddingVertical: 8,
+    paddingHorizontal: 14,
+    minHeight: 36,
     borderRadius: radius.pill,
     borderWidth: 1,
     marginRight: spacing.sm,
@@ -113,5 +170,18 @@ const styles = StyleSheet.create({
   },
   group: { flexDirection: 'row', flexWrap: 'wrap' },
   segment: { flexDirection: 'row', borderRadius: radius.md, padding: 3 },
-  segItem: { flex: 1, alignItems: 'center', paddingVertical: 8, borderRadius: radius.sm },
+  thumb: {
+    position: 'absolute',
+    top: 3,
+    bottom: 3,
+    left: 3,
+    borderRadius: radius.sm,
+    borderWidth: StyleSheet.hairlineWidth,
+    shadowColor: '#000',
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 2,
+  },
+  segItem: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 36, paddingHorizontal: 4 },
 });

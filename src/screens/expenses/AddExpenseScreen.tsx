@@ -10,17 +10,17 @@ import { Screen } from '../../components/Screen';
 import { TextField } from '../../components/TextField';
 import { PAYMENT_METHODS, categoryName, requiresSubcategory, type PaymentMethod } from '../../constants/categories';
 import type { RootScreenProps } from '../../navigation/types';
-import { categoryPreferenceRepository } from '../../repositories/budgetRepository';
 import { mappingRepository } from '../../repositories/mappingRepository';
 import { transactionRepository } from '../../repositories/transactionRepository';
 import { categorizeTitle, mappingKey } from '../../services/categorization/categorizer';
-import { checkBudgetAlerts } from '../../services/notificationService';
+import { checkSpendingAlerts } from '../../services/notificationService';
 import { deleteImage } from '../../services/receiptImageStore';
 import { useSignedIn } from '../../state/AppContext';
+import { haptic } from '../../theme/haptics';
 import { spacing } from '../../theme/theme';
 import type { MerchantMapping, TransactionSource } from '../../types/models';
 import { isValidDateKey, todayKey } from '../../utils/dates';
-import { formatINR, paiseToInput, parseAmountToPaise } from '../../utils/money';
+import { paiseToInput, parseAmountToPaise } from '../../utils/money';
 
 /** Add a manual expense, or edit any existing transaction (route param `id`). */
 export function AddExpenseScreen({ navigation, route }: RootScreenProps<'AddExpense'>) {
@@ -135,17 +135,12 @@ export function AddExpenseScreen({ navigation, route }: RootScreenProps<'AddExpe
       // Learn the title → category choice for future suggestions and receipt scans.
       await mappingRepository.upsert(db, user.id, mappingKey(title), categoryId!, subcategoryId);
       notifyDataChanged();
-      const alerts = await checkBudgetAlerts(db, user.id);
-      const restricted = (await categoryPreferenceRepository.list(db, user.id)).some((p) => p.categoryId === categoryId);
+      haptic.success();
+      // Budget alerts, plus a category warning only when a goal category's monthly
+      // spending has just crossed its threshold (once per category per month).
+      const alerts = await checkSpendingAlerts(db, user.id);
       navigation.goBack();
-      if (alerts.length) {
-        Alert.alert(alerts[0].title, alerts[0].body);
-      } else if (restricted && !editId) {
-        Alert.alert(
-          'Spending goal reminder',
-          `You chose to reduce spending on ${categoryName(categoryId!)}. This ${formatINR(paise!)} expense has been saved; see Analytics for your progress.`,
-        );
-      }
+      if (alerts.length) Alert.alert(alerts[0].title, alerts.slice(0, 2).map((a, i) => (i ? `${a.title}: ${a.body}` : a.body)).join('\n\n'));
     } catch (err) {
       Alert.alert('Could not save', (err as Error).message);
     } finally {
@@ -168,12 +163,12 @@ export function AddExpenseScreen({ navigation, route }: RootScreenProps<'AddExpe
         keyboardType="decimal-pad"
         placeholder="0"
         error={errors.amount}
-        style={{ fontSize: 24, fontWeight: '700' }}
+        size="large"
         autoFocus={!editId}
       />
       <TextField label="Title or merchant" icon="shopping-bag" value={title} onChangeText={setTitle} placeholder="e.g. Swiggy, DMart, Electricity bill" error={errors.title} />
-      <AppText variant="caption" tone="muted" style={{ marginBottom: 6 }}>
-        CATEGORY {suggested && !userPickedCategory.current ? '· SUGGESTED FROM TITLE' : ''}
+      <AppText variant="overline" tone="muted" style={{ marginBottom: spacing.sm }}>
+        CATEGORY {suggested ? '· SUGGESTED FROM TITLE' : ''}
       </AppText>
       <CategoryPicker
         categoryId={categoryId}
@@ -188,7 +183,7 @@ export function AddExpenseScreen({ navigation, route }: RootScreenProps<'AddExpe
       />
       <View style={{ height: spacing.md }} />
       <DateField label="Date" value={date} onChange={setDate} maximumDate={todayKey()} error={errors.date} />
-      <AppText variant="caption" tone="muted" style={{ marginBottom: 6 }}>
+      <AppText variant="overline" tone="muted" style={{ marginBottom: spacing.sm }}>
         PAYMENT METHOD
       </AppText>
       <ChipGroup options={PAYMENT_METHODS} value={method} onChange={setMethod} />

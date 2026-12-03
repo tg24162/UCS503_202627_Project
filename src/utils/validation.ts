@@ -2,12 +2,31 @@
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
+/** Longest display name accepted, in characters (code points, so emoji/Devanagari count once). */
+export const DISPLAY_NAME_MAX = 50;
+
+/**
+ * Normalises a display name: trims the ends and collapses runs of whitespace (including
+ * accidental double spaces) to one space. Letters from any script are preserved.
+ */
+export function normalizeDisplayName(v: string): string {
+  const s = typeof v.normalize === 'function' ? v.normalize('NFC') : v;
+  return s.trim().replace(/\s+/gu, ' ');
+}
+
+/**
+ * Display names are what people are called in the app ("Kevin Thomas Mathew",
+ * "Zoë Fernandes", "अनन्या"). They may contain spaces and need not be unique – the
+ * account is identified by its internal id and its unique email.
+ */
 export function validateUsername(v: string): string | null {
-  const s = v.trim();
-  if (!s) return 'Enter a username';
-  if (s.length < 3) return 'Username must be at least 3 characters';
-  if (s.length > 24) return 'Username must be at most 24 characters';
-  if (!/^[A-Za-z0-9_.]+$/.test(s)) return 'Use only letters, numbers, dots and underscores';
+  const s = normalizeDisplayName(v);
+  if (!s) return 'Enter your name';
+  if ([...s].length > DISPLAY_NAME_MAX) return `Name must be at most ${DISPLAY_NAME_MAX} characters`;
+  // Control and invisible formatting characters are refused, except the zero-width
+  // (non-)joiners U+200C/U+200D that many Indic scripts need to spell names correctly.
+  if (/\p{Cc}|(?![‌‍])\p{Cf}/u.test(s)) return 'Name contains characters that cannot be displayed';
+  if (!/[\p{L}\p{N}]/u.test(s)) return 'Name must contain at least one letter or number';
   return null;
 }
 

@@ -1,12 +1,14 @@
 import React from 'react';
-import { KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { RefreshControl, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { SafeAreaView, type Edge } from 'react-native-safe-area-context';
 import { useTheme } from '../state/AppContext';
 import { spacing } from '../theme/theme';
+import { KeyboardAwareView } from './KeyboardAware';
 
 /**
- * Standard screen container: theme background, safe-area insets, keyboard avoidance
- * and an optional pull-to-refresh scroll view.
+ * Standard screen container: theme background, safe-area insets, keyboard handling
+ * (see KeyboardAware.tsx) and an optional pull-to-refresh scroll view. A `footer`
+ * (typically the submit button) stays pinned above the keyboard while it is open.
  */
 export function Screen({
   children,
@@ -28,25 +30,18 @@ export function Screen({
   const { colors } = useTheme();
   return (
     <SafeAreaView edges={edges} style={[styles.flex, { backgroundColor: colors.background }]}>
-      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        {scroll ? (
-          <ScrollView
-            style={styles.flex}
-            contentContainerStyle={[styles.content, contentStyle]}
-            keyboardShouldPersistTaps="handled"
-            refreshControl={
-              onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={colors.primary} colors={[colors.primary]} /> : undefined
-            }
-          >
-            {children}
-          </ScrollView>
-        ) : (
-          <View style={[styles.flex, contentStyle]}>{children}</View>
-        )}
-        {footer ? (
-          <View style={[styles.footer, { borderTopColor: colors.border, backgroundColor: colors.background }]}>{footer}</View>
-        ) : null}
-      </KeyboardAvoidingView>
+      <KeyboardAwareView
+        scroll={scroll}
+        contentContainerStyle={scroll ? [styles.content, contentStyle] : contentStyle}
+        refreshControl={
+          scroll && onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={colors.primary} colors={[colors.primary]} /> : undefined
+        }
+        footer={
+          footer ? <View style={[styles.footer, { borderTopColor: colors.border, backgroundColor: colors.background }]}>{footer}</View> : undefined
+        }
+      >
+        {children}
+      </KeyboardAwareView>
     </SafeAreaView>
   );
 }

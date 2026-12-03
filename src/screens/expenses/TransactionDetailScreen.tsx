@@ -3,7 +3,7 @@ import { Alert, Image, StyleSheet, View } from 'react-native';
 import { AppText } from '../../components/AppText';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
-import { CategoryIcon, ErrorView, LoadingView, SourceBadge } from '../../components/Misc';
+import { CategoryIcon, ErrorView, FadeIn, LoadingView, SourceBadge } from '../../components/Misc';
 import { Screen } from '../../components/Screen';
 import { categoryLabel, paymentMethodName } from '../../constants/categories';
 import { useAsyncData } from '../../hooks/useAsyncData';
@@ -11,7 +11,7 @@ import type { RootScreenProps } from '../../navigation/types';
 import { transactionRepository } from '../../repositories/transactionRepository';
 import { deleteImage } from '../../services/receiptImageStore';
 import { useSignedIn } from '../../state/AppContext';
-import { spacing } from '../../theme/theme';
+import { radius, spacing } from '../../theme/theme';
 import { formatDate, formatTimestamp } from '../../utils/dates';
 import { formatINR } from '../../utils/money';
 
@@ -56,7 +56,7 @@ export function TransactionDetailScreen({ route, navigation }: RootScreenProps<'
         </View>
       }
     >
-      <View style={{ alignItems: 'center', marginBottom: spacing.xl }}>
+      <FadeIn style={{ alignItems: 'center', marginBottom: spacing.xl, marginTop: spacing.sm }}>
         <CategoryIcon categoryId={t.categoryId} size={56} />
         <AppText variant="h2" style={{ marginTop: spacing.md, textAlign: 'center' }}>
           {t.title}
@@ -65,7 +65,8 @@ export function TransactionDetailScreen({ route, navigation }: RootScreenProps<'
           {formatINR(t.amountPaise)}
         </AppText>
         <SourceBadge source={t.source} />
-      </View>
+      </FadeIn>
+      <FadeIn index={1}>
       <Card>
         <Row label="Category" value={categoryLabel(t.categoryId, t.subcategoryId)} />
         <Row label="Date" value={`${formatDate(t.date)}${t.time ? ` · ${t.time}` : ''}`} />
@@ -74,6 +75,7 @@ export function TransactionDetailScreen({ route, navigation }: RootScreenProps<'
         {t.description ? <Row label="Description" value={t.description} /> : null}
         <Row label="Recorded" value={formatTimestamp(t.createdAt)} last />
       </Card>
+      </FadeIn>
       {t.items.length ? (
         <>
           <AppText variant="h3" style={{ marginTop: spacing.xl, marginBottom: spacing.md }}>
@@ -81,7 +83,7 @@ export function TransactionDetailScreen({ route, navigation }: RootScreenProps<'
           </AppText>
           <Card style={{ paddingVertical: spacing.sm }}>
             {t.items.map((it, i) => (
-              <View key={it.id ?? i} style={[styles.item, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.border }]}>
+              <View key={it.id ?? i} style={[styles.item, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.divider }]}>
                 <View style={{ flex: 1, marginRight: spacing.md }}>
                   <AppText>{it.name}</AppText>
                   <AppText variant="small" tone="muted">
@@ -90,14 +92,15 @@ export function TransactionDetailScreen({ route, navigation }: RootScreenProps<'
                     {it.userCorrected ? ' · corrected' : ''}
                   </AppText>
                 </View>
-                <AppText variant="bodyStrong">{formatINR(it.amountPaise)}</AppText>
+                <AppText variant="money">{formatINR(it.amountPaise)}</AppText>
               </View>
             ))}
           </Card>
-          {t.subtotalPaise || t.taxPaise || t.discountPaise ? (
+          {t.subtotalPaise || t.taxPaise || t.discountPaise || t.chargesPaise ? (
             <Card style={{ marginTop: spacing.md }}>
               {t.subtotalPaise ? <Row label="Subtotal" value={formatINR(t.subtotalPaise)} /> : null}
               {t.taxPaise ? <Row label="Taxes" value={formatINR(t.taxPaise)} /> : null}
+              {t.chargesPaise ? <Row label="Charges (service / delivery / packing)" value={formatINR(t.chargesPaise)} /> : null}
               {t.discountPaise ? <Row label="Discount" value={`- ${formatINR(t.discountPaise)}`} /> : null}
               <Row label="Total paid" value={formatINR(t.amountPaise)} last />
             </Card>
@@ -124,7 +127,7 @@ export function TransactionDetailScreen({ route, navigation }: RootScreenProps<'
 function Row({ label, value, last }: { label: string; value: string; last?: boolean }) {
   const { colors } = useSignedIn().theme;
   return (
-    <View style={[styles.row, !last && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border }]}>
+    <View style={[styles.row, !last && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.divider }]}>
       <AppText tone="muted">{label}</AppText>
       <AppText style={{ flex: 1, textAlign: 'right', marginLeft: spacing.lg }}>{value}</AppText>
     </View>
@@ -134,5 +137,5 @@ function Row({ label, value, last }: { label: string; value: string; last?: bool
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', paddingVertical: spacing.md },
   item: { flexDirection: 'row', alignItems: 'center', paddingVertical: spacing.md },
-  photo: { width: '100%', aspectRatio: 3 / 4, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth },
+  photo: { width: '100%', aspectRatio: 3 / 4, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth },
 });

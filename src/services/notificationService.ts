@@ -1,3 +1,6 @@
+// AndroidImportance is a TypeScript enum re-exported by expo-notifications; the import
+// plugin cannot follow that re-export (tsc resolves it).
+/* eslint-disable import/namespace */
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import type { Db } from '../db/types';
@@ -5,8 +8,9 @@ import { notificationHistoryRepository } from '../repositories/mappingRepository
 import { recurringRepository } from '../repositories/recurringRepository';
 import { preferencesRepository } from '../repositories/userRepository';
 import { formatINR } from '../utils/money';
-import { formatDate, todayKey } from '../utils/dates';
-import { decideBudgetAlerts } from './budgetAlerts';
+import { formatDate, monthKeyOf, todayKey } from '../utils/dates';
+import { categoryName } from '../constants/categories';
+import { decideBudgetAlerts, decideCategoryThresholdAlerts } from './budgetAlerts';
 import { financeService } from './financeService';
 import { reminderDateFor } from './recurrence';
 
@@ -37,7 +41,7 @@ export async function initNotifications(): Promise<void> {
     await Notifications.setNotificationChannelAsync(BUDGET_CHANNEL, {
       name: 'Budget alerts',
       importance: Notifications.AndroidImportance.HIGH,
-      description: 'Alerts when monthly spending reaches 90% or exceeds the budget',
+      description: 'Alerts when monthly spending reaches 90% or exceeds the budget, or a goal category passes its threshold',
     });
     await Notifications.setNotificationChannelAsync(REMINDER_CHANNEL, {
       name: 'Payment reminders',
@@ -100,6 +104,59 @@ export async function checkBudgetAlerts(db: Db, userId: number): Promise<{ title
     }
   }
   return raised;
+}
+
+/**
+ * Category-threshold warnings for the user's spending-goal categories (separate from
+ * the overall budget alerts). At most one per category per calendar month: the
+ * notification_history row (kind 'category_threshold', ref "YYYY-MM:category") makes
+ * it idempotent, and a new month has a new ref, which resets it.
+ *
+ * `silent` records the crossing without posting a notification. It is used after the
+ * user edits thresholds or goals: the dashboard shows the warning immediately, and no
+ * notification is fired for a change the user just made themselves.
+ */
+export async function checkCategoryThresholdAlerts(db: Db, userId: number, opts: { silent?: boolean } = {}): Promise<{ title: string; body: string }[]> {
+  const prefs = await preferencesRepository.get(db, userId);
+  if (!prefs.notifyBudget) return [];
+  const today = todayKey();
+  const month = monthKeyOf(today);
+  const status = await financeService.goalThresholdStatus(db, userId, today);
+  const sent = new Set<string>();
+  for (const s of status) {
+    const ref = `${month}:${s.categoryId}`;
+    if (await notificationHistoryRepository.exists(db, userId, 'category_threshold', ref)) sent.add(ref);
+  }
+  const alerts = decideCategoryThresholdAlerts(
+    month,
+    status.map((s) => s.categoryId),
+    new Map(status.map((s) => [s.categoryId, s.spentPaise])),
+    new Map(status.map((s) => [s.categoryId, s.thresholdPaise])),
+    sent,
+    categoryName,
+  );
+  const raised: { title: string; body: string }[] = [];
+  for (const a of alerts) {
+    const fresh = await notificationHistoryRepository.tryRecord(db, userId, a.kind, a.refKey, a.title, a.body);
+    if (!fresh || opts.silent) continue;
+    raised.push({ title: a.title, body: a.body });
+    try {
+      await Notifications.scheduleNotificationAsync({
+        content: { title: a.title, body: a.body, data: { type: a.kind, categoryId: a.categoryId } },
+        trigger: Platform.OS === 'android' ? { channelId: BUDGET_CHANNEL } : null,
+      });
+    } catch (e) {
+      console.warn('Could not post category notification', e);
+    }
+  }
+  return raised;
+}
+
+/** Budget alerts followed by category-threshold alerts (call after any expense change). */
+export async function checkSpendingAlerts(db: Db, userId: number): Promise<{ title: string; body: string }[]> {
+  const budget = await checkBudgetAlerts(db, userId);
+  const categories = await checkCategoryThresholdAlerts(db, userId);
+  return [...budget, ...categories];
 }
 
 /** Cancels and re-creates reminders for all of the user's recurring payments. */

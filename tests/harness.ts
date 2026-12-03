@@ -49,8 +49,8 @@ export async function run() {
   if (failures.length) process.exit(1);
 }
 
-/** Fresh in-memory database with all migrations applied. */
-export async function memoryDb(): Promise<Db> {
+/** Fresh in-memory database with all migrations applied (or none, for migration tests). */
+export async function memoryDb(migrate = true): Promise<Db> {
   const native = new DatabaseSync(':memory:');
   native.exec('PRAGMA foreign_keys = ON');
   const norm = (p: SqlParam[] = []) => p;
@@ -84,6 +84,6 @@ export async function memoryDb(): Promise<Db> {
       }
     },
   };
-  await runMigrations(db);
+  if (migrate) await runMigrations(db);
   return db;
 }

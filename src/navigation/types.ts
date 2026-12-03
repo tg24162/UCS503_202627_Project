@@ -25,6 +25,7 @@ export type RootStackParamList = {
   ReceiptReview: { ocr: OcrResult; imageUri: string; temporary: boolean };
   Budget: undefined;
   CategoryPreferences: undefined;
+  CategoryThresholds: undefined;
   ChangeUsername: undefined;
   ChangePassword: undefined;
   DeleteAccount: undefined;
@@ -33,8 +34,9 @@ export type RootStackParamList = {
 export type RootScreenProps<K extends keyof RootStackParamList> = NativeStackScreenProps<RootStackParamList, K>;
 
 declare global {
-  // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace ReactNavigation {
+    // Declaration merging for typed navigation; intentionally empty.
+    // eslint-disable-next-line @typescript-eslint/no-empty-object-type
     interface RootParamList extends RootStackParamList {}
   }
 }

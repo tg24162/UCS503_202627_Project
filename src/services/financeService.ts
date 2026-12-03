@@ -1,11 +1,14 @@
 import { CATEGORIES, type CategoryId } from '../constants/categories';
 import type { Db } from '../db/types';
 import { budgetRepository, categoryPreferenceRepository } from '../repositories/budgetRepository';
+import { thresholdRepository } from '../repositories/thresholdRepository';
 import { transactionRepository } from '../repositories/transactionRepository';
+import { analyzeGoals, dailySeries, type GoalSummary } from './spendingAnalysis';
 import type { Transaction } from '../types/models';
 import {
   addDays,
   addMonthsClamped,
+  daysBetween,
   daysInMonth,
   endOfMonth,
   monthKeyOf,
@@ -60,10 +63,105 @@ export interface DashboardData {
   change: DayChange;
   budget: BudgetStatus;
   recent: Transaction[];
-  restrictedAlerts: { categoryId: CategoryId; spentPaise: Paise; targetPaise: Paise | null; overTarget: boolean }[];
+  thresholdWarnings: CategoryThresholdStatus[];
+}
+
+/**
+ * Every transaction in [from, to] broken into (date, main category, amount) parts.
+ * Receipts with items are allocated item-by-item (the paid total is spread across the
+ * items proportionally, so tax/discount/round-off differences are included); other
+ * transactions count fully under their own category. The parts of a transaction always
+ * add up to its amount, so category figures never double count.
+ */
+async function allocatedSpending(db: Db, userId: number, from: DateKey, to: DateKey) {
+  const txns = await transactionRepository.list(db, userId, { from, to });
+  const items = await transactionRepository.itemsFor(db, txns.filter((t) => t.itemCount > 0).map((t) => t.id));
+  const out: { date: DateKey; categoryId: string; amountPaise: Paise }[] = [];
+  for (const t of txns) {
+    const its = items.get(t.id);
+    const itemSum = its?.reduce((s, i) => s + i.amountPaise, 0) ?? 0;
+    if (its && its.length && itemSum > 0) {
+      const shares = allocateProportionally(t.amountPaise, its.map((i) => i.amountPaise));
+      its.forEach((it, idx) => out.push({ date: t.date, categoryId: it.categoryId, amountPaise: shares[idx] }));
+    } else {
+      out.push({ date: t.date, categoryId: t.categoryId, amountPaise: t.amountPaise });
+    }
+  }
+  return out;
+}
+
+export interface CategoryThresholdStatus {
+  categoryId: CategoryId;
+  spentPaise: Paise;
+  thresholdPaise: Paise;
+  isCustom: boolean;
+  /** strictly above the threshold */
+  exceeded: boolean;
 }
 
 export const financeService = {
+  /**
+   * This month's spending against the alert threshold for each spending-goal category
+   * (the categories the user chose to reduce). Other categories never warn.
+   */
+  async goalThresholdStatus(db: Db, userId: number, today: DateKey): Promise<CategoryThresholdStatus[]> {
+    const [prefs, thresholds, cats] = await Promise.all([
+      categoryPreferenceRepository.list(db, userId),
+      thresholdRepository.list(db, userId),
+      this.categoryBreakdown(db, userId, startOfMonth(today), endOfMonth(today)),
+    ]);
+    return prefs.map((p) => {
+      const t = thresholds.find((x) => x.categoryId === p.categoryId)!;
+      const spent = cats.find((c) => c.categoryId === p.categoryId)?.amountPaise ?? 0;
+      return { categoryId: p.categoryId, spentPaise: spent, thresholdPaise: t.thresholdPaise, isCustom: t.isCustom, exceeded: spent > t.thresholdPaise };
+    });
+  },
+
+  /** Daily spending per main category in [from, to] (item-allocated). */
+  async dailyByCategory(db: Db, userId: number, from: DateKey, to: DateKey): Promise<Map<CategoryId, Map<DateKey, Paise>>> {
+    const out = new Map<CategoryId, Map<DateKey, Paise>>();
+    for (const a of await allocatedSpending(db, userId, from, to)) {
+      const cat = a.categoryId as CategoryId;
+      if (!out.has(cat)) out.set(cat, new Map());
+      const m = out.get(cat)!;
+      m.set(a.date, (m.get(a.date) ?? 0) + a.amountPaise);
+    }
+    return out;
+  },
+
+  /** Historical analysis of the spending-goal categories (see spendingAnalysis.ts). */
+  async goalAnalysis(db: Db, userId: number, today: DateKey): Promise<GoalSummary & { thresholds: CategoryThresholdStatus[] }> {
+    const [prefs, daily, firstDate, thresholds] = await Promise.all([
+      categoryPreferenceRepository.list(db, userId),
+      this.dailyByCategory(db, userId, addDays(today, -59), today),
+      transactionRepository.firstDate(db, userId),
+      this.goalThresholdStatus(db, userId, today),
+    ]);
+    return { ...analyzeGoals(prefs.map((p) => p.categoryId), daily, firstDate, today), thresholds };
+  },
+
+  /**
+   * Zero-filled daily totals for the last `days` days (oldest first), plus the total of
+   * the equally long period before it when that period lies inside the tracked history.
+   */
+  async dailyTrend(db: Db, userId: number, today: DateKey, days: number) {
+    const from = addDays(today, -(days - 1));
+    const prevFrom = addDays(from, -days);
+    const [daily, firstDate] = await Promise.all([
+      transactionRepository.dailyTotals(db, userId, prevFrom, today),
+      transactionRepository.firstDate(db, userId),
+    ]);
+    const series = dailySeries(daily, from, today);
+    const total = series.reduce((s, d) => s + d.amountPaise, 0);
+    // The previous period is only compared when it lies fully inside the tracked history.
+    const previousSeries = firstDate && firstDate <= prevFrom ? dailySeries(daily, prevFrom, addDays(from, -1)) : null;
+    const previousTotal: Paise | null = previousSeries ? previousSeries.reduce((s, d) => s + d.amountPaise, 0) : null;
+    // Days in the window before tracking started are unknown, not ₹0.
+    const firstIndex = firstDate && firstDate > from ? Math.min(days, daysBetween(from, firstDate)) : 0;
+    const trackedDays = days - firstIndex;
+    return { series, total, previousSeries, previousTotal, trackingStart: firstDate, firstIndex, trackedDays };
+  },
+
   async budgetStatus(db: Db, userId: number, today: DateKey): Promise<BudgetStatus> {
     const month = monthKeyOf(today);
     const [budgetPaise, spentPaise] = await Promise.all([
@@ -82,27 +180,17 @@ export const financeService = {
 
   async dashboard(db: Db, userId: number, today: DateKey): Promise<DashboardData> {
     const yesterday = addDays(today, -1);
-    const [daily, budget, recent, prefs, cats] = await Promise.all([
+    const [daily, budget, recent, goals] = await Promise.all([
       transactionRepository.dailyTotals(db, userId, yesterday, today),
       this.budgetStatus(db, userId, today),
       transactionRepository.list(db, userId, { limit: 6 }),
-      categoryPreferenceRepository.list(db, userId),
-      this.categoryBreakdown(db, userId, startOfMonth(today), endOfMonth(today)),
+      this.goalThresholdStatus(db, userId, today),
     ]);
     const todayPaise = daily.get(today) ?? 0;
     const yesterdayPaise = daily.get(yesterday) ?? 0;
-    const restrictedAlerts = prefs
-      .map((p) => {
-        const spent = cats.find((c) => c.categoryId === p.categoryId)?.amountPaise ?? 0;
-        return {
-          categoryId: p.categoryId,
-          spentPaise: spent,
-          targetPaise: p.monthlyTargetPaise,
-          overTarget: p.monthlyTargetPaise != null && spent > p.monthlyTargetPaise,
-        };
-      })
-      .filter((a) => a.spentPaise > 0);
-    return { todayPaise, yesterdayPaise, change: compareDays(todayPaise, yesterdayPaise), budget, recent, restrictedAlerts };
+    // Warn only for goal categories whose monthly spending is above their threshold.
+    const thresholdWarnings = goals.filter((g) => g.exceeded);
+    return { todayPaise, yesterdayPaise, change: compareDays(todayPaise, yesterdayPaise), budget, recent, thresholdWarnings };
   },
 
   /**
@@ -112,21 +200,8 @@ export const financeService = {
    * items proportionally so the category totals always add up to actual spending.
    */
   async categoryBreakdown(db: Db, userId: number, from: DateKey, to: DateKey) {
-    const txns = await transactionRepository.list(db, userId, { from, to });
-    const withItems = txns.filter((t) => t.itemCount > 0).map((t) => t.id);
-    const items = await transactionRepository.itemsFor(db, withItems);
     const totals = new Map<string, Paise>();
-    const add = (cat: string, amt: Paise) => totals.set(cat, (totals.get(cat) ?? 0) + amt);
-    for (const t of txns) {
-      const its = items.get(t.id);
-      const itemSum = its?.reduce((s, i) => s + i.amountPaise, 0) ?? 0;
-      if (its && its.length && itemSum > 0) {
-        const shares = allocateProportionally(t.amountPaise, its.map((i) => i.amountPaise));
-        its.forEach((it, idx) => add(it.categoryId, shares[idx]));
-      } else {
-        add(t.categoryId, t.amountPaise);
-      }
-    }
+    for (const a of await allocatedSpending(db, userId, from, to)) totals.set(a.categoryId, (totals.get(a.categoryId) ?? 0) + a.amountPaise);
     const total = [...totals.values()].reduce((a, b) => a + b, 0);
     return CATEGORIES.map((c) => ({
       categoryId: c.id,
@@ -182,7 +257,7 @@ export const financeService = {
     const prevMonthDays = daysInMonth(parseInt(prevMonthStart.slice(0, 4), 10), parseInt(prevMonthStart.slice(5, 7), 10));
     const prevMonthSameDay = addDays(prevMonthStart, Math.min(dayOfMonth, prevMonthDays) - 1);
 
-    const [thisCats, prevCats, daily, last7, prev7, mtd, prevMtd, prefs] = await Promise.all([
+    const [thisCats, prevCats, daily, last7, prev7, mtd, prevMtd] = await Promise.all([
       this.categoryBreakdown(db, userId, monthStart, today),
       this.categoryBreakdown(db, userId, prevMonthStart, prevMonthSameDay),
       transactionRepository.dailyTotals(db, userId, monthStart, today),
@@ -190,7 +265,6 @@ export const financeService = {
       transactionRepository.sumBetween(db, userId, addDays(today, -13), addDays(today, -7)),
       transactionRepository.sumBetween(db, userId, monthStart, today),
       transactionRepository.sumBetween(db, userId, prevMonthStart, prevMonthSameDay),
-      categoryPreferenceRepository.list(db, userId),
     ]);
 
     let topDay: { date: DateKey; amountPaise: Paise } | null = null;
@@ -211,46 +285,6 @@ export const financeService = {
       week: { last7Paise: last7, prev7Paise: prev7, percent: percentChange(last7, prev7) },
       month: { mtdPaise: mtd, prevMtdPaise: prevMtd, percent: percentChange(mtd, prevMtd) },
       increased,
-      restricted: prefs.map((p) => ({
-        categoryId: p.categoryId,
-        spentPaise: thisCats.find((c) => c.categoryId === p.categoryId)?.amountPaise ?? 0,
-        targetPaise: p.monthlyTargetPaise,
-      })),
     };
-  },
-
-  /**
-   * "Potential savings" for categories the user wants to cut back on. These are
-   * HYPOTHETICAL amounts (what spending above a target/baseline amounts to), never
-   * money actually saved.
-   *  - With a monthly target: potential = spent this month − target (if positive).
-   *  - Without a target: baseline = last month's spending in the category; if this
-   *    month exceeds it, potential = the excess. Otherwise we show a 10% cut scenario.
-   */
-  async savingsOpportunities(db: Db, userId: number, today: DateKey) {
-    const monthStart = startOfMonth(today);
-    const prevStart = addMonthsClamped(monthStart, -1, 1);
-    const [prefs, thisCats, prevCats] = await Promise.all([
-      categoryPreferenceRepository.list(db, userId),
-      this.categoryBreakdown(db, userId, monthStart, endOfMonth(today)),
-      this.categoryBreakdown(db, userId, prevStart, endOfMonth(prevStart)),
-    ]);
-    return prefs.map((p) => {
-      const spent = thisCats.find((c) => c.categoryId === p.categoryId)?.amountPaise ?? 0;
-      const lastMonth = prevCats.find((c) => c.categoryId === p.categoryId)?.amountPaise ?? 0;
-      if (p.monthlyTargetPaise != null) {
-        return {
-          categoryId: p.categoryId,
-          spentPaise: spent,
-          basis: 'target' as const,
-          referencePaise: p.monthlyTargetPaise,
-          potentialPaise: Math.max(0, spent - p.monthlyTargetPaise),
-        };
-      }
-      if (lastMonth > 0 && spent > lastMonth) {
-        return { categoryId: p.categoryId, spentPaise: spent, basis: 'last_month' as const, referencePaise: lastMonth, potentialPaise: spent - lastMonth };
-      }
-      return { categoryId: p.categoryId, spentPaise: spent, basis: 'ten_percent' as const, referencePaise: spent, potentialPaise: Math.round(spent / 10) };
-    });
   },
 };

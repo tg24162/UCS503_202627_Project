@@ -22,6 +22,7 @@ import { requestNotificationPermission, syncRecurringReminders } from '../../ser
 import { firstDueOnOrAfter } from '../../services/recurrence';
 import { recurringService } from '../../services/recurringService';
 import { useSignedIn } from '../../state/AppContext';
+import { haptic } from '../../theme/haptics';
 import { spacing } from '../../theme/theme';
 import { todayKey } from '../../utils/dates';
 import { paiseToInput, parseAmountToPaise } from '../../utils/money';
@@ -37,8 +38,10 @@ export function RecurringFormScreen({ navigation, route }: RootScreenProps<'Recu
   const [categoryId, setCategoryId] = useState<string>(RECURRING_DEFAULT_CATEGORY.subscription.categoryId);
   const [subcategoryId, setSubcategoryId] = useState<string | null>(null);
   const [startDate, setStartDate] = useState(todayKey());
-  const [nextDue, setNextDue] = useState(todayKey());
+  const [nextDueChosen, setNextDue] = useState(todayKey());
   const [nextDueTouched, setNextDueTouched] = useState(false);
+  // Until the user picks a date it follows the start date and frequency.
+  const nextDue = nextDueTouched ? nextDueChosen : firstDueOnOrAfter(startDate, frequency, todayKey());
   const [active, setActive] = useState(true);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -90,11 +93,6 @@ export function RecurringFormScreen({ navigation, route }: RootScreenProps<'Recu
       .finally(() => setLoading(false));
   }, [db, editId, navigation, user.id]);
 
-  // Keep the next due date in step with start date/frequency until the user edits it.
-  useEffect(() => {
-    if (!nextDueTouched) setNextDue(firstDueOnOrAfter(startDate, frequency, todayKey()));
-  }, [startDate, frequency, nextDueTouched]);
-
   const onKind = (k: RecurringKind) => {
     setKind(k);
     if (!editId) {
@@ -121,6 +119,7 @@ export function RecurringFormScreen({ navigation, route }: RootScreenProps<'Recu
       await requestNotificationPermission();
       await syncRecurringReminders(db, user.id);
       notifyDataChanged();
+      haptic.success();
       if (editId) navigation.goBack();
       else navigation.replace('RecurringList');
     } catch (err) {
@@ -135,14 +134,14 @@ export function RecurringFormScreen({ navigation, route }: RootScreenProps<'Recu
   return (
     <Screen footer={<Button title={editId ? 'Save changes' : 'Add recurring payment'} icon="check" onPress={save} loading={busy} />}>
       <InfoBanner tone="info" icon="bell" text="You will get a reminder one day before the due date. Nothing is paid or recorded automatically – mark it as paid when it happens." />
-      <AppText variant="caption" tone="muted" style={{ marginBottom: 6 }}>
+      <AppText variant="overline" tone="muted" style={{ marginBottom: spacing.sm }}>
         TYPE
       </AppText>
       <ChipGroup options={RECURRING_KINDS} value={kind} onChange={onKind} />
       <View style={{ height: spacing.sm }} />
       <TextField label="Title / recipient" value={title} onChangeText={setTitle} placeholder="e.g. House rent, Car EMI, Netflix" error={errors.title} />
-      <TextField label="Amount" prefix="₹" keyboardType="decimal-pad" value={amount} onChangeText={setAmount} error={errors.amount} />
-      <AppText variant="caption" tone="muted" style={{ marginBottom: 6 }}>
+      <TextField label="Amount" prefix="₹" size="large" keyboardType="decimal-pad" value={amount} onChangeText={setAmount} error={errors.amount} />
+      <AppText variant="overline" tone="muted" style={{ marginBottom: spacing.sm }}>
         REPEATS
       </AppText>
       <ChipGroup options={FREQUENCIES} value={frequency} onChange={setFrequency} />
@@ -159,7 +158,7 @@ export function RecurringFormScreen({ navigation, route }: RootScreenProps<'Recu
         quickPicks={false}
         error={errors.nextDue}
       />
-      <AppText variant="caption" tone="muted" style={{ marginBottom: 6 }}>
+      <AppText variant="overline" tone="muted" style={{ marginBottom: spacing.sm }}>
         EXPENSE CATEGORY WHEN PAID
       </AppText>
       <CategoryPicker

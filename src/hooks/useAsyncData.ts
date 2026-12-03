@@ -30,7 +30,8 @@ export function useAsyncData<T>(loader: () => Promise<T>, deps: unknown[] = []) 
     } finally {
       if (id === seq.current) setLoading(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Callers pass their own dependency list (like useCallback itself).
+    // eslint-disable-next-line react-hooks/exhaustive-deps, react-hooks/use-memo
   }, deps);
 
   useEffect(() => {

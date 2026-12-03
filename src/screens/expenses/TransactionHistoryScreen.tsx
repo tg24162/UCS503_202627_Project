@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ScrollView, SectionList, StyleSheet, View } from 'react-native';
 import { AppText } from '../../components/AppText';
 import { Chip } from '../../components/Chips';
-import { EmptyState, ErrorView, LoadingView, TransactionRow } from '../../components/Misc';
+import { EmptyState, ErrorView, FadeIn, LoadingView, TransactionRow } from '../../components/Misc';
 import { TextField } from '../../components/TextField';
 import { CATEGORIES } from '../../constants/categories';
 import { useAsyncData } from '../../hooks/useAsyncData';
@@ -68,31 +68,35 @@ export function TransactionHistoryScreen({ navigation, route }: RootScreenProps<
       ) : !data ? (
         <LoadingView />
       ) : (
+        <FadeIn style={{ flex: 1 }}>
         <SectionList
+          stickySectionHeadersEnabled
           sections={sections}
           keyExtractor={(t) => String(t.id)}
           refreshing={loading}
           onRefresh={reload}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           contentContainerStyle={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.xxxl }}
           ListHeaderComponent={
             data.length ? (
-              <AppText variant="small" tone="muted" style={{ marginBottom: spacing.sm }}>
+              <AppText variant="small" tone="muted" numeric style={{ marginBottom: spacing.xs }}>
                 {data.length} transaction{data.length === 1 ? '' : 's'} · {formatINR(total)}
               </AppText>
             ) : undefined
           }
           renderSectionHeader={({ section }) => (
             <View style={[styles.dayHeader, { backgroundColor: theme.colors.background }]}>
-              <AppText variant="caption" tone="muted">
+              <AppText variant="overline" tone="muted" accessibilityRole="header">
                 {relativeDayLabel(section.date).toUpperCase()}
               </AppText>
-              <AppText variant="caption" tone="muted">
+              <AppText variant="caption" tone="muted" numeric>
                 {formatINR(section.total)}
               </AppText>
             </View>
           )}
           renderItem={({ item }) => <TransactionRow t={item} onPress={() => navigation.navigate('TransactionDetail', { id: item.id })} />}
-          ItemSeparatorComponent={() => <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: theme.colors.border }} />}
+          ItemSeparatorComponent={() => <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: theme.colors.divider, marginLeft: 52 }} />}
           ListEmptyComponent={
             <EmptyState
               icon="search"
@@ -103,6 +107,7 @@ export function TransactionHistoryScreen({ navigation, route }: RootScreenProps<
             />
           }
         />
+        </FadeIn>
       )}
     </View>
   );
@@ -110,5 +115,5 @@ export function TransactionHistoryScreen({ navigation, route }: RootScreenProps<
 
 const styles = StyleSheet.create({
   filters: { paddingHorizontal: spacing.lg, paddingBottom: 2 },
-  dayHeader: { flexDirection: 'row', justifyContent: 'space-between', paddingTop: spacing.md, paddingBottom: 4 },
+  dayHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingTop: spacing.lg, paddingBottom: 6 },
 });

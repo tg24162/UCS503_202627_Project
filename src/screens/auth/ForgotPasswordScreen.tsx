@@ -6,6 +6,7 @@ import { TextField } from '../../components/TextField';
 import type { RootScreenProps } from '../../navigation/types';
 import { AuthError, authService } from '../../services/authService';
 import { useApp } from '../../state/AppContext';
+import { haptic } from '../../theme/haptics';
 import { spacing } from '../../theme/theme';
 import { AuthLayout } from './AuthLayout';
 
@@ -25,8 +26,10 @@ export function ForgotPasswordScreen({ navigation }: RootScreenProps<'ForgotPass
     setBusy(true);
     try {
       const { newRecoveryCode } = await authService.resetPassword(db, form);
+      haptic.success();
       navigation.replace('RecoveryCode', { code: newRecoveryCode });
     } catch (e) {
+      haptic.warning();
       if (e instanceof AuthError) setErrors({ [e.field ?? 'form']: e.message });
       else setErrors({ form: 'Could not reset the password. Please try again.' });
     } finally {

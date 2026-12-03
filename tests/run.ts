@@ -4,11 +4,14 @@ import { formatINR, parseAmountToPaise, percentChange, allocateProportionally } 
 import { addMonthsClamped, startOfWeek } from '../src/utils/dates';
 import { advanceDueDate, firstDueOnOrAfter } from '../src/services/recurrence';
 import { parseReceipt } from '../src/ocr/receiptParser';
-import { buildRows } from '../src/ocr/rowBuilder';
+import { buildRows, buildRowsDetailed } from '../src/ocr/rowBuilder';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { OcrLine } from '../src/ocr/types';
 import { categorizeItem, categorizeTitle } from '../src/services/categorization/categorizer';
 import { AuthError, authService } from '../src/services/authService';
 import { defaultIterations, hashSecret, pbkdf2Hex, setNativePbkdf2 } from '../src/services/passwordHasher';
+import { validateUsername } from '../src/utils/validation';
 
 const bytesToHexStr = (s: string) => Buffer.from(s, 'utf8').toString('hex');
 import { userRepository, preferencesRepository } from '../src/repositories/userRepository';
@@ -17,10 +20,15 @@ import { transactionRepository } from '../src/repositories/transactionRepository
 import { recurringRepository } from '../src/repositories/recurringRepository';
 import { mappingRepository } from '../src/repositories/mappingRepository';
 import { financeService, budgetStateFor, compareDays } from '../src/services/financeService';
-import { buildDraft, saveDraft } from '../src/services/receiptService';
+import { buildDraft, matchKnownMerchant, saveDraft } from '../src/services/receiptService';
+import { thresholdRepository } from '../src/repositories/thresholdRepository';
+import { analyzeGoals, comparisonWindowFor } from '../src/services/spendingAnalysis';
+import { changePercent, formatShare } from '../src/utils/percent';
+import { MIGRATIONS, runMigrations } from '../src/db/migrations';
+import type { CategoryId } from '../src/constants/categories';
 import { recurringService } from '../src/services/recurringService';
 import { demoDataService } from '../src/services/demoDataService';
-import { decideBudgetAlerts } from '../src/services/budgetAlerts';
+import { decideBudgetAlerts, decideCategoryThresholdAlerts } from '../src/services/budgetAlerts';
 import { onboardingService } from '../src/services/onboardingService';
 
 const TODAY = '2026-12-02';
@@ -69,7 +77,9 @@ test('receipt: supermarket – net payable, not subtotal/cash/change', () => {
   eq(r.time, '18:42');
   eq(r.merchant, 'Avenue Supermarts LTD');
   eq(r.items.length, 5, 'items');
-  eq(r.items[0], { name: 'Amul Taaza Milk 500ml', quantity: 2, unitPricePaise: 2700, amountPaise: 5400, sourceText: R.SUPERMARKET[7] });
+  eq(r.items[0], { name: 'Amul Taaza Milk 500ml', quantity: 2, unitPricePaise: 2700, amountPaise: 5400, sourceText: R.SUPERMARKET[7], confidence: 'high', flags: [] });
+  eq([r.fields.total.confidence, r.fields.total.validated], ['high', true], 'subtotal + GST + round-off = net payable');
+  eq(r.fields.items.validated, true, 'items add up to the subtotal');
   eq([r.items[1].quantity, r.items[1].unitPricePaise, r.items[1].amountPaise], [1.25, 4800, 6000], 'weighted item');
   eq(r.items[3].name, 'Dolo 650 TAB');
 });
@@ -108,13 +118,15 @@ test('receipt: fuel – amount label, no fake items', () => {
   eq(r.merchant, 'Bharat Petroleum');
 });
 
-test('receipt: missing total falls back to item sum with a warning', () => {
+test('receipt: missing total is NOT auto-filled from the items; the sum is only suggested', () => {
   const r = parseReceipt(R.KIRANA_NO_TOTAL, TODAY);
   eq(r.items.map((i) => i.amountPaise), [9000, 14500, 4500, 8400]);
   eq(r.items[3].quantity, 12);
-  eq(r.totalPaise, 36400);
-  eq(r.totalSource, 'items_sum');
-  ok(r.notes.some((n) => /calculated/.test(n)));
+  eq(r.totalPaise, null);
+  eq(r.totalSource, 'none');
+  eq(r.suggestedTotalPaise, 36400);
+  eq(r.fields.total.confidence, 'low');
+  ok(r.notes.some((n) => /add up to ₹364\.00/.test(n)));
   eq(r.merchant, 'Sharma General Store');
 });
 
@@ -182,6 +194,78 @@ test('rowBuilder: joins split columns on skewed photos', () => {
   eq(buildRows(lines), ['MASALA DOSA 180.00', 'FILTER COFFEE 80.00', 'GRAND TOTAL 260.00']);
 });
 
+// ---------------- real receipts (ML Kit output captured on the emulator) ----------------
+// tests/fixtures/real-ocr/*.json hold the exact lines ML Kit returned for the five
+// photographed bills (customer name redacted). Expected values were read off the
+// photos by hand. Rule under test: a field is either right or left empty – never wrong.
+function realReceipt(name: string) {
+  const ocr = JSON.parse(readFileSync(join(__dirname, 'fixtures', 'real-ocr', `${name}.json`), 'utf8'));
+  const rows = buildRowsDetailed(ocr.lines, ocr.w);
+  return parseReceipt(rows.map((r) => r.text), '2026-12-03', { rowHeights: rows.map((r) => r.height) });
+}
+const itemTuples = (r: ReturnType<typeof parseReceipt>) => r.items.map((i) => [i.name, i.amountPaise]);
+
+test('real receipt: Rominus 10-09-2026 – watermarks, neighbour receipt, "259 00", "21500", Bill Amount vs Payable', () => {
+  const r = realReceipt('rominus_2026-09-10');
+  eq(r.totalPaise, 29800, 'Payable Amount, not Bill Amount 782 or the post-total discount breakdown');
+  eq(r.fields.total.confidence, 'high');
+  eq([r.subtotalPaise, r.discountPaise, r.chargesPaise, r.roundOffPaise, r.taxPaise], [78200, 50380, 2000, -20, null]);
+  eq(itemTuples(r), [['cheesy garic twisty', 12900], ['italian crown', 25900], ['reg_ht pcm onion capsicum', 21500], ['bm ht paneer corn', 17900]]);
+  eq(r.fields.items.validated, true, 'items = Bill Amount');
+  eq([r.date, r.time], ['2026-09-10', '20:32']);
+  eq(r.merchant, 'Rominus Pizza Arnd Burger', 'OCR misread of "And"; filled as VERIFY, not high');
+  eq(r.fields.merchant.confidence, 'medium');
+  eq(r.paymentMethod, null, '"ONLINE PAID" does not say which method');
+  ok(!r.rows.some((x) => /Snurmog|Vzd Snuo|^0\.00 90\.00/.test(x)), 'rotated watermark and neighbour-receipt text removed');
+});
+
+test('real receipt: Rominus 28-11-2026 – amounts printed above wrapped names', () => {
+  const r = realReceipt('rominus_2026-11-28');
+  eq([r.totalPaise, r.fields.total.confidence], [26800, 'high']);
+  eq([r.subtotalPaise, r.discountPaise, r.chargesPaise, r.roundOffPaise], [60100, 35280, 2000, -20]);
+  eq(itemTuples(r), [['veg parcel', 15800], ['cheesy garlic twisty', 12900], ['reg ht bm onion', 13500], ['bm ht paneer corn', 17900]]);
+  eq(r.items[0].quantity, 2);
+  eq([r.merchant, r.date, r.time], ['Rominus Pizza And Burger', '2026-11-28', '12:45']);
+});
+
+test('real receipt: Wrapchik – "SUR TOT", "80-00", inclusive GST after payment, no total line', () => {
+  const r = realReceipt('wrapchik_2026-10-11');
+  eq(r.totalPaise, 37500, 'subtotal already includes GST – not 375 + 9.16');
+  eq([r.totalSource, r.fields.total.confidence], ['tax_inclusive_subtotal', 'medium']);
+  eq([r.taxPaise, r.taxInclusive], [916, true]);
+  eq(itemTuples(r), [['Garlic Panir BR', 8000], ['Veg.nac.crs.slad', 13500], ['Cotag Chese Wrap', 9000], ['Cheese Nugget', 7000]]);
+  eq(r.items[1].unitPricePaise, null, 'rate misread as 15.00 → no invented unit price');
+  ok(r.items[1].flags.some((f) => /rate/.test(f)));
+  eq(r.fields.items.validated, true);
+  eq([r.date, r.paymentMethod], ['2026-10-11', 'cash']);
+});
+
+test('real receipt: Domino\'s order slip – total from "Tota1", no priceless items, no watermark merchant', () => {
+  const r = realReceipt('dominos_2026-08-09');
+  eq([r.totalPaise, r.fields.total.confidence], [24780, 'high'], 'matches the Zomato paid line');
+  eq(r.items.length, 0, 'items without prices are not invented');
+  eq(r.merchant, null, 'store name only in rotated watermark → left empty');
+  eq([r.date, r.time], ['2026-08-09', '19:51']);
+});
+
+test('real receipt: Burger Singh KOT – no prices, so no total and no items', () => {
+  const r = realReceipt('burger_singh_kot_2026-11-02');
+  eq(r.documentKind, 'kot');
+  eq([r.totalPaise, r.suggestedTotalPaise, r.items.length], [null, null, 0], 'order id / passcode / "0950" are not amounts');
+  eq(r.merchant, null, '"(Pukup)", "Swiguy" are not the store');
+  eq([r.date, r.time], ['2026-11-02', '16:18']);
+});
+
+test('receipt anomalies: item above total flagged; one-digit misread pointed out', () => {
+  const big = parseReceipt(['SHOP', 'Item Qty Amount', 'Rice 5kg 1 450.00', 'Soap 1 40.00', 'Total 49.00'], TODAY);
+  ok(big.items[0].flags.some((f) => /Larger than the bill total/.test(f)));
+  eq(big.fields.total.confidence, 'medium');
+  const digit = parseReceipt(['SHOP', 'Item Qty Amount', 'Tea 1 120.00', 'Sugar 1 75.00', 'Sub Total 225.00', 'Grand Total 225.00'], TODAY);
+  ok(digit.items[0].flags.some((f) => /₹150\.00/.test(f)), '120 vs 150: one digit differs');
+  eq(digit.items[1].flags, []);
+  ok(digit.notes.some((n) => /add up to ₹195\.00/.test(n)));
+});
+
 // ---------------- categorisation ----------------
 test('categoriser: item examples from the specification', () => {
   const c = (name: string, merchant?: string) => {
@@ -224,14 +308,87 @@ test('auth: register, duplicate rejection, login, wrong password', async () => {
   eq(user.onboardingCompleted, false);
   const stored = await userRepository.findCredentialsById(db, user.id);
   ok(stored && !stored.password_hash.includes('secret123') && stored.password_hash.length === 64, 'hashed');
-  await rejects(authService.signUp(db, { username: 'ASHA', email: 'x@y.com', password: 'secret123', confirmPassword: 'secret123' }), /taken/);
   await rejects(authService.signUp(db, { username: 'other', email: 'asha@example.com', password: 'secret123', confirmPassword: 'secret123' }), /already exists/);
+  await rejects(authService.signUp(db, { username: 'other', email: 'ASHA@example.COM', password: 'secret123', confirmPassword: 'secret123' }), /already exists/);
   await rejects(authService.signUp(db, { username: 'bob', email: 'bob@x.com', password: 'short', confirmPassword: 'short' }), /at least 8/);
   await rejects(authService.signUp(db, { username: 'bob', email: 'bob@x.com', password: 'secret123', confirmPassword: 'secret124' }), /do not match/);
-  const u = await authService.logIn(db, { username: 'asha', email: 'asha@example.com', password: 'secret123' });
+  const u = await authService.logIn(db, { email: 'asha@example.com', password: 'secret123' });
   eq(u.id, user.id);
-  await rejects(authService.logIn(db, { username: 'asha', email: 'asha@example.com', password: 'wrong123' }), /Incorrect password/);
-  await rejects(authService.logIn(db, { username: 'asha', email: 'other@example.com', password: 'secret123' }), /does not match/);
+  eq((await authService.logIn(db, { email: '  ASHA@example.com ', password: 'secret123' })).id, user.id, 'email is case-insensitive');
+  await rejects(authService.logIn(db, { email: 'asha@example.com', password: 'wrong123' }), /Incorrect password/);
+  await rejects(authService.logIn(db, { email: 'other@example.com', password: 'secret123' }), /No account found/);
+});
+
+test('display names: spaces, Unicode and duplicates allowed; accounts stay separate', async () => {
+  const db = await memoryDb();
+  const mk = (username: string, email: string) => authService.signUp(db, { username, email, password: 'secret123', confirmPassword: 'secret123' });
+  const a = (await mk('  Rahul   Sharma ', 'rahul1@example.test')).user;
+  const b = (await mk('Rahul Sharma', 'rahul2@example.test')).user;
+  eq(a.username, 'Rahul Sharma', 'trimmed, inner whitespace collapsed');
+  eq(b.username, 'Rahul Sharma', 'duplicate display name accepted');
+  ok(a.id !== b.id, 'separate accounts');
+  for (const name of ['Tanmay', 'Kevin Thomas Mathew', 'Zoë Fernandes', 'José Núñez', 'अनन्या शर्मा', 'O’Brien-Iyer', '李 华']) {
+    eq(validateUsername(name), null, name);
+  }
+  eq(validateUsername('   '), 'Enter your name');
+  ok(validateUsername('x'.repeat(51)), 'too long refused');
+  eq(validateUsername('x'.repeat(50)), null, '50 accepted');
+  ok(validateUsername('Bad\u0007Name'), 'control characters refused');
+  ok(validateUsername('Bad​Name'), 'zero-width space refused');
+  eq(validateUsername('Line\nbreak'), null, 'newlines are whitespace and collapse to a space');
+  eq(validateUsername('क्‍ष'), null, 'zero-width joiner kept for Indic scripts');
+  ok(validateUsername('---'), 'needs a letter or number');
+
+  // Same name, independent data.
+  await transactionRepository.create(db, a.id, { title: 'A lunch', amountPaise: 10000, categoryId: 'food', subcategoryId: null, paymentMethod: 'cash', source: 'manual', date: TODAY });
+  await transactionRepository.create(db, b.id, { title: 'B taxi', amountPaise: 20000, categoryId: 'transport', subcategoryId: null, paymentMethod: 'upi', source: 'manual', date: TODAY });
+  eq((await transactionRepository.list(db, a.id, {})).map((t) => t.title), ['A lunch']);
+  eq((await transactionRepository.list(db, b.id, {})).map((t) => t.title), ['B taxi']);
+  eq((await authService.logIn(db, { email: 'rahul2@example.test', password: 'secret123' })).id, b.id, 'login picks the account by email');
+
+  // Renaming to another account's name is allowed and touches only that account.
+  await authService.changeUsername(db, a.id, 'Ayush Jain');
+  await authService.changeUsername(db, b.id, 'Ayush Jain');
+  eq((await userRepository.getById(db, a.id))!.username, 'Ayush Jain');
+  eq((await transactionRepository.list(db, b.id, {})).length, 1);
+  await rejects(authService.changeUsername(db, a.id, '  '), /Enter your name/);
+});
+
+test('migration v4: users table rebuilt without unique names; ids, logins and all records kept', async () => {
+  const db = await memoryDb(false);
+  for (let v = 0; v < 3; v++) await db.exec(MIGRATIONS[v]);
+  await db.exec('PRAGMA user_version = 3');
+  const pw = await hashSecret('secret123', undefined, 1000);
+  for (const [id, name, email] of [[7, 'priya', 'priya@example.test'], [9, 'dev.k', 'dev@example.test']] as const) {
+    await db.run(
+      `INSERT INTO users (id, username, email, password_hash, password_salt, password_iterations, recovery_hash, recovery_salt, onboarding_completed, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'rh', 'rs', 1, '2026-01-01', '2026-01-01')`,
+      [id, name, email, pw.hash, pw.salt, pw.iterations],
+    );
+    await db.run(`INSERT INTO user_preferences (user_id, theme, updated_at) VALUES (?, 'dark', '2026-01-01')`, [id]);
+    await db.run(
+      `INSERT INTO transactions (user_id, title, amount_paise, category_id, txn_date, payment_method, source, created_at, updated_at)
+       VALUES (?, 'Old expense', 12345, 'food', '2026-11-30', 'cash', 'manual', '2026-11-30', '2026-11-30')`,
+      [id],
+    );
+  }
+  await runMigrations(db);
+  eq((await db.first<{ user_version: number }>('PRAGMA user_version'))!.user_version, MIGRATIONS.length);
+  eq((await db.all<{ id: number }>('SELECT id FROM users ORDER BY id')).map((r) => r.id), [7, 9], 'ids unchanged');
+  eq((await db.first<{ n: number }>('SELECT COUNT(*) AS n FROM transactions'))!.n, 2, 'transactions kept');
+  eq((await db.first<{ n: number }>('SELECT COUNT(*) AS n FROM user_preferences'))!.n, 2, 'preferences kept');
+  eq((await db.first<{ foreign_keys: number }>('PRAGMA foreign_keys'))!.foreign_keys, 1, 'foreign keys back on');
+  eq((await db.all('PRAGMA foreign_key_check')).length, 0);
+  // Existing users can still log in, and can now share a name.
+  eq((await authService.logIn(db, { email: 'priya@example.test', password: 'secret123' })).id, 7);
+  await authService.changeUsername(db, 9, 'Priya');
+  await authService.changeUsername(db, 7, 'Priya');
+  // Email stays unique; cascades still work on the rebuilt table.
+  await rejects(db.run(`UPDATE users SET email = 'priya@example.test' WHERE id = 9`), /UNIQUE/);
+  await authService.deleteAccount(db, 9, 'secret123');
+  eq((await db.first<{ n: number }>('SELECT COUNT(*) AS n FROM transactions'))!.n, 1, 'cascade removed only account 9');
+  await runMigrations(db);
+  eq((await db.first<{ n: number }>('SELECT COUNT(*) AS n FROM users'))!.n, 1, 're-running is a no-op');
 });
 
 test('auth: PBKDF2 matches RFC vectors; native path is interchangeable with JS', async () => {
@@ -277,7 +434,7 @@ test('native errors are shown without Expo wrapper text', async () => {
 test('auth: all field errors reported together; password change keeps iteration count', async () => {
   const { db, user } = await newUser();
   const err = await authService
-    .signUp(db, { username: 'x', email: 'bad', password: 'short', confirmPassword: 'other' })
+    .signUp(db, { username: '   ', email: 'bad', password: 'short', confirmPassword: 'other' })
     .then(() => null, (e: AuthError) => e);
   ok(err instanceof AuthError);
   eq(Object.keys(err!.fields).sort(), ['confirmPassword', 'email', 'password', 'username']);
@@ -294,7 +451,7 @@ test('auth: recovery code resets password and is single-use', async () => {
   await rejects(authService.resetPassword(db, { email: 'asha@example.com', recoveryCode: 'AAAA-BBBB-CCCC', newPassword: 'newpass123', confirmPassword: 'newpass123' }), /incorrect/);
   const { newRecoveryCode } = await authService.resetPassword(db, { email: 'asha@example.com', recoveryCode: recoveryCode.toLowerCase(), newPassword: 'newpass123', confirmPassword: 'newpass123' });
   ok(newRecoveryCode !== recoveryCode);
-  await authService.logIn(db, { username: 'asha', email: 'asha@example.com', password: 'newpass123' });
+  await authService.logIn(db, { email: 'asha@example.com', password: 'newpass123' });
   await rejects(authService.resetPassword(db, { email: 'asha@example.com', recoveryCode, newPassword: 'again1234', confirmPassword: 'again1234' }), /incorrect/);
 });
 
@@ -307,7 +464,7 @@ test('onboarding: persists budget, commitments, restricted categories; returning
     restricted: ['food', 'clothing'],
     today: TODAY,
   });
-  const again = await authService.logIn(db, { username: 'asha', email: 'asha@example.com', password: 'secret123' });
+  const again = await authService.logIn(db, { email: 'asha@example.com', password: 'secret123' });
   eq(again.onboardingCompleted, true);
   eq(await budgetRepository.getForMonth(db, user.id, '2026-12'), 3000000);
   eq(await budgetRepository.getForMonth(db, user.id, '2027-03'), 3000000, 'default budget applies to later months');
@@ -425,8 +582,171 @@ test('analytics: trends, insights and potential savings come from records', asyn
   eq(ins.topCategory?.categoryId, 'food');
   eq(ins.topDay, { date: '2026-12-01', amountPaise: 300000 });
   eq(ins.month.percent, 250, 'Dec 1-2 vs Nov 1-2');
-  const sav = await financeService.savingsOpportunities(db, user.id, TODAY);
-  eq(sav.map((s) => [s.categoryId, s.basis, s.potentialPaise]), [['clothing', 'ten_percent', 0], ['food', 'target', 100000]]);
+  // 32 tracked days → 7-day comparison: food 3000 (last 7) vs 0 (previous 7)
+  const g = await financeService.goalAnalysis(db, user.id, TODAY);
+  eq(g.window, 7);
+  eq(g.categories.map((c) => [c.categoryId, c.status, c.currentPaise, c.previousPaise, c.estimatedReductionPaise]), [
+    ['clothing', 'no_spending', 0, 0, 0],
+    ['food', 'increased', 300000, 0, 300000],
+  ]);
+  eq(g.totalEstimatedReductionPaise, 300000);
+  // the old food target (₹2,000) is now food's custom alert threshold – exceeded by ₹3,000 spend
+  const food = g.thresholds.find((t) => t.categoryId === 'food')!;
+  eq([food.thresholdPaise, food.exceeded], [1000000, false], 'targets set after migration do not change thresholds');
+});
+
+test('percent: small categories never show 0%', () => {
+  eq(formatShare(0, 1000), '0%');
+  eq(formatShare(1, 1_000_000), '<0.1%');
+  eq(formatShare(49, 100_000), '<0.1%', '0.049%');
+  eq(formatShare(50, 100_000), '0.1%');
+  eq(formatShare(1234, 10_000), '12.3%');
+  eq(formatShare(5000, 10_000), '50%');
+  eq(formatShare(99_999, 100_000), '>99.9%');
+  eq(formatShare(100, 100), '100%');
+  eq(changePercent(150, 100), 50);
+  eq(changePercent(50, 0), null, 'no baseline, no percentage');
+});
+
+test('analytics: category distribution adds up, tiny shares stay visible', async () => {
+  const { db, user } = await newUser();
+  const base = { subcategoryId: null, paymentMethod: 'upi' as const, source: 'manual' as const, date: '2026-12-01' };
+  await transactionRepository.create(db, user.id, { ...base, title: 'Rent-ish', categoryId: 'household_bills', amountPaise: 9_999_900 });
+  await transactionRepository.create(db, user.id, { ...base, title: 'Toffee', categoryId: 'food', amountPaise: 100 });
+  const cats = await financeService.categoryBreakdown(db, user.id, '2026-12-01', '2026-12-31');
+  const total = cats.reduce((s, c) => s + c.amountPaise, 0);
+  eq(total, 10_000_000);
+  eq(cats.map((c) => formatShare(c.amountPaise, total)), ['>99.9%', '<0.1%']);
+});
+
+test('daily trend: zero-filled days, unknown days before tracking, previous period only when tracked', async () => {
+  const { db, user } = await newUser();
+  const base = { subcategoryId: null, paymentMethod: 'upi' as const, source: 'manual' as const, categoryId: 'food' };
+  await transactionRepository.create(db, user.id, { ...base, title: 'a', amountPaise: 1000, date: '2026-11-28' });
+  await transactionRepository.create(db, user.id, { ...base, title: 'b', amountPaise: 3000, date: '2026-12-02' });
+  const t = await financeService.dailyTrend(db, user.id, TODAY, 7);
+  eq(t.series.map((d) => d.amountPaise), [0, 0, 1000, 0, 0, 0, 3000], '11-26 … 12-02');
+  eq([t.total, t.firstIndex, t.trackedDays, t.previousTotal], [4000, 2, 5, null]);
+  await transactionRepository.create(db, user.id, { ...base, title: 'c', amountPaise: 500, date: '2026-11-10' });
+  const t2 = await financeService.dailyTrend(db, user.id, TODAY, 7);
+  eq([t2.firstIndex, t2.previousTotal, t2.previousSeries?.length], [0, 0, 7], 'previous 7 days tracked, all ₹0');
+});
+
+test('spending analysis: windows, increases, decreases, zero days, multiple categories', () => {
+  const m = (entries: [string, number][]) => new Map(entries);
+  const daily = new Map([
+    ['food', m([['2026-11-24', 5000], ['2026-12-01', 9000], ['2026-12-02', 2000]])],
+    ['clothing', m([['2026-11-20', 8000], ['2026-11-30', 3000]])],
+  ]) as Map<CategoryId, Map<string, number>>;
+  // < 14 tracked days → no comparison
+  const early = analyzeGoals(['food'], daily, '2026-11-24', TODAY);
+  eq([early.window, early.categories[0].status, early.categories[0].daysUntilComparison, early.totalEstimatedReductionPaise], [null, 'insufficient', 5, 0]);
+  // 7-day windows: last = 11-26…12-02, previous = 11-19…11-25
+  const s = analyzeGoals(['food', 'clothing', 'transport'], daily, '2026-11-01', TODAY);
+  eq(s.window, 7);
+  eq(s.categories.map((c) => [c.categoryId, c.status, c.currentPaise, c.previousPaise, c.changePercent, c.estimatedReductionPaise]), [
+    ['food', 'increased', 11000, 5000, 120, 6000],
+    ['clothing', 'decreased', 3000, 8000, -63, 0],
+    ['transport', 'no_spending', 0, 0, null, 0],
+  ]);
+  eq(s.totalEstimatedReductionPaise, 6000, 'only increases count, each category once');
+  eq(s.categories[0].averageDailyPaise, Math.round(11000 / 7), 'zero days included in the average');
+  // ≥ 60 tracked days → 30-day windows
+  eq(analyzeGoals(['food'], daily, '2026-09-01', TODAY).window, 30);
+  eq(comparisonWindowFor(null, TODAY), null);
+});
+
+test('thresholds: defaults seeded once, custom values never overwritten, restore', async () => {
+  const { db, user } = await newUser();
+  const list = await thresholdRepository.list(db, user.id);
+  eq(Object.fromEntries(list.map((t) => [t.categoryId, [t.thresholdPaise, t.isCustom]])), {
+    food: [1000000, false], clothing: [1000000, false], transport: [500000, false],
+    household_bills: [1000000, false], groceries: [1000000, false], miscellaneous: [500000, false],
+  } as Record<string, unknown>, 'defaults from the spec');
+  await thresholdRepository.set(db, user.id, 'food', 750000);
+  await thresholdRepository.ensureDefaults(db, user.id);
+  let food = (await thresholdRepository.list(db, user.id)).find((t) => t.categoryId === 'food')!;
+  eq([food.thresholdPaise, food.isCustom, food.defaultPaise], [750000, true, 1000000], 'ensureDefaults keeps the custom value');
+  await thresholdRepository.set(db, user.id, 'food', 1000000);
+  food = (await thresholdRepository.list(db, user.id)).find((t) => t.categoryId === 'food')!;
+  eq(food.isCustom, false, 'a value equal to the default is shown as default');
+  await rejects(thresholdRepository.set(db, user.id, 'food', 0), /greater than zero/);
+  await thresholdRepository.set(db, user.id, 'transport', 100);
+  await thresholdRepository.restoreDefaults(db, user.id);
+  eq((await thresholdRepository.list(db, user.id)).every((t) => !t.isCustom && t.thresholdPaise === t.defaultPaise), true);
+});
+
+test('thresholds: warn only for goal categories, strictly above, once per month', async () => {
+  const { db, user } = await newUser();
+  await categoryPreferenceRepository.replaceAll(db, user.id, [{ categoryId: 'food', monthlyTargetPaise: null }]);
+  const base = { subcategoryId: null, paymentMethod: 'upi' as const, source: 'manual' as const, date: TODAY };
+  await transactionRepository.create(db, user.id, { ...base, title: 'Dinner', categoryId: 'food', amountPaise: 1000000 });
+  await transactionRepository.create(db, user.id, { ...base, title: 'Cabs', categoryId: 'transport', amountPaise: 900000 });
+  let d = await financeService.dashboard(db, user.id, TODAY);
+  eq(d.thresholdWarnings.length, 0, 'exactly ₹10,000 is not above the threshold; transport is not a goal');
+  await transactionRepository.create(db, user.id, { ...base, title: 'Snack', categoryId: 'food', amountPaise: 1 });
+  d = await financeService.dashboard(db, user.id, TODAY);
+  eq(d.thresholdWarnings.map((w) => [w.categoryId, w.spentPaise, w.thresholdPaise]), [['food', 1000001, 1000000]]);
+
+  const name = (id: string) => id;
+  const status = await financeService.goalThresholdStatus(db, user.id, TODAY);
+  const spent = new Map(status.map((s) => [s.categoryId as string, s.spentPaise]));
+  const limits = new Map(status.map((s) => [s.categoryId as string, s.thresholdPaise]));
+  const first = decideCategoryThresholdAlerts('2026-12', ['food'], spent, limits, new Set(), name);
+  eq(first.map((a) => a.refKey), ['2026-12:food']);
+  eq(decideCategoryThresholdAlerts('2026-12', ['food'], spent, limits, new Set(['2026-12:food']), name).length, 0, 'second crossing in the month is silent');
+  eq(decideCategoryThresholdAlerts('2027-01', ['food'], spent, limits, new Set(['2026-12:food']), name).length, 1, 'new month resets');
+  eq(decideCategoryThresholdAlerts('2026-12', ['transport'], new Map([['transport', 900000]]), new Map([['transport', 500000]]), new Set(), name).length, 1, 'any goal category above its threshold');
+  eq(decideCategoryThresholdAlerts('2026-12', [], spent, limits, new Set(), name).length, 0, 'no goals, no warnings');
+
+  // A custom threshold above current spending clears the warning (recalculated, no repeat).
+  await thresholdRepository.set(db, user.id, 'food', 2000000);
+  eq((await financeService.dashboard(db, user.id, TODAY)).thresholdWarnings.length, 0);
+});
+
+test('migration v3: existing users and data are preserved; old targets become custom thresholds', async () => {
+  const db = await memoryDb(false);
+  await db.exec(MIGRATIONS[0]);
+  await db.exec(MIGRATIONS[1]);
+  await db.exec('PRAGMA user_version = 2');
+  await db.run(
+    `INSERT INTO users (id, username, email, password_hash, password_salt, password_iterations, recovery_hash, recovery_salt, onboarding_completed, created_at, updated_at)
+     VALUES (1, 'old', 'old@example.test', 'h', 's', 1000, 'rh', 'rs', 1, '2026-01-01', '2026-01-01')`,
+  );
+  await db.run(`INSERT INTO user_category_preferences (user_id, category_id, monthly_target_paise, created_at) VALUES (1, 'food', 300000, '2026-01-01'), (1, 'clothing', NULL, '2026-01-01')`);
+  await db.run(
+    `INSERT INTO transactions (user_id, title, amount_paise, category_id, txn_date, payment_method, source, created_at, updated_at)
+     VALUES (1, 'Old lunch', 25000, 'food', '2026-11-30', 'cash', 'manual', '2026-11-30', '2026-11-30')`,
+  );
+  await runMigrations(db);
+  eq((await db.first<{ user_version: number }>('PRAGMA user_version'))!.user_version, MIGRATIONS.length);
+  eq((await db.first<{ n: number }>('SELECT COUNT(*) AS n FROM transactions WHERE charges_paise IS NULL'))!.n, 1, 'old expense kept; new column empty');
+  const rows = await db.all<{ category_id: string; threshold_paise: number; is_custom: number }>('SELECT category_id, threshold_paise, is_custom FROM category_thresholds WHERE user_id = 1 ORDER BY category_id');
+  eq(rows.length, 6);
+  eq(rows.find((r) => r.category_id === 'food'), { category_id: 'food', threshold_paise: 300000, is_custom: 1 });
+  eq(rows.find((r) => r.category_id === 'transport'), { category_id: 'transport', threshold_paise: 500000, is_custom: 0 });
+  eq((await db.first<{ n: number }>('SELECT COUNT(*) AS n FROM users'))!.n, 1, 'user kept');
+  eq((await db.first<{ n: number }>('SELECT COUNT(*) AS n FROM user_category_preferences'))!.n, 2, 'goals kept');
+  await runMigrations(db);
+  eq((await db.first<{ n: number }>('SELECT COUNT(*) AS n FROM category_thresholds'))!.n, 6, 're-running is a no-op');
+});
+
+test('receipt draft: merchant memory fixes small OCR misreads; charges are saved', async () => {
+  const { db, user } = await newUser();
+  eq(matchKnownMerchant('Rominus Pizza Arnd Burger', ['Rominus Pizza And Burger']), 'Rominus Pizza And Burger');
+  eq(matchKnownMerchant('Domino Pizza', ['Rominus Pizza And Burger']), null);
+  const parsed = realReceipt('rominus_2026-09-10');
+  const draft = buildDraft(parsed, [], TODAY, ['Rominus Pizza And Burger']);
+  eq([draft.merchant, draft.fields.merchant.confidence], ['Rominus Pizza And Burger', 'high']);
+  eq([draft.totalPaise, draft.chargesPaise, draft.discountPaise], [29800, 2000, 50380]);
+  const id = await saveDraft(db, user.id, draft);
+  const saved = await transactionRepository.getById(db, user.id, id);
+  eq([saved!.amountPaise, saved!.chargesPaise, saved!.discountPaise, saved!.subtotalPaise], [29800, 2000, 50380, 78200]);
+  eq(await transactionRepository.receiptMerchants(db, user.id), ['Rominus Pizza And Burger']);
+  // KOT: nothing to save until the user enters the amount
+  const kot = buildDraft(realReceipt('burger_singh_kot_2026-11-02'), [], TODAY);
+  eq([kot.totalPaise, kot.merchant, kot.documentKind], [null, '', 'kot']);
+  await rejects(saveDraft(db, user.id, kot), /merchant/);
 });
 
 test('recurring: create, edit, confirm payment creates expense and advances due date', async () => {
@@ -463,9 +783,9 @@ test('demo data: loads once, is labelled, and can be reset', async () => {
 test('account: logout keeps data, delete removes everything', async () => {
   const { db, user } = await newUser();
   await transactionRepository.create(db, user.id, { title: 'Mine', amountPaise: 100, categoryId: 'food', subcategoryId: null, paymentMethod: 'cash', source: 'manual', date: TODAY });
-  await authService.changeUsername(db, user.id, 'asha_k');
+  await authService.changeUsername(db, user.id, 'Asha K');
   await authService.changePassword(db, user.id, 'secret123', 'better456', 'better456');
-  await authService.logIn(db, { username: 'asha_k', email: 'asha@example.com', password: 'better456' });
+  await authService.logIn(db, { email: 'asha@example.com', password: 'better456' });
   await rejects(authService.deleteAccount(db, user.id, 'nope'), /Incorrect/);
   await authService.deleteAccount(db, user.id, 'better456');
   eq(await transactionRepository.count(db, user.id), 0);

@@ -1,22 +1,27 @@
 import { Feather } from '@expo/vector-icons';
 import React, { useLayoutEffect, useState } from 'react';
-import { Alert, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { Alert, StyleSheet, View } from 'react-native';
 import { AppText } from '../../components/AppText';
 import { Button, IconButton } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { ChipGroup } from '../../components/Chips';
 import { DateField } from '../../components/DateField';
-import { EmptyState, ErrorView, LoadingView } from '../../components/Misc';
+import { HeroSurface } from '../../components/HeroSurface';
+import { EmptyState, ErrorView, FadeIn, LoadingView } from '../../components/Misc';
+import { PressableScale } from '../../components/Pressables';
 import { Screen } from '../../components/Screen';
+import { Sheet } from '../../components/Sheet';
 import { TextField } from '../../components/TextField';
 import { FREQUENCIES, PAYMENT_METHODS, RECURRING_KINDS, categoryLabel, type PaymentMethod } from '../../constants/categories';
 import { useAsyncData } from '../../hooks/useAsyncData';
 import type { RootScreenProps } from '../../navigation/types';
 import { recurringRepository } from '../../repositories/recurringRepository';
-import { checkBudgetAlerts, syncRecurringReminders } from '../../services/notificationService';
+import { checkSpendingAlerts, syncRecurringReminders } from '../../services/notificationService';
 import { recurringService } from '../../services/recurringService';
 import { useSignedIn } from '../../state/AppContext';
-import { radius, spacing } from '../../theme/theme';
+import { haptic } from '../../theme/haptics';
+import { pressScale } from '../../theme/motion';
+import { spacing } from '../../theme/theme';
 import type { RecurringPayment } from '../../types/models';
 import { daysBetween, formatDate, relativeDayLabel, todayKey } from '../../utils/dates';
 import { formatINR, paiseToInput, parseAmountToPaise } from '../../utils/money';
@@ -53,26 +58,29 @@ export function RecurringListScreen({ navigation }: RootScreenProps<'RecurringLi
   return (
     <Screen refreshing={loading} onRefresh={reload}>
       {data.length ? (
-        <Card style={{ marginBottom: spacing.lg, backgroundColor: colors.primarySoft, borderColor: colors.primarySoft }}>
-          <AppText variant="caption" tone="primary">
-            ESTIMATED MONTHLY COMMITMENTS
-          </AppText>
-          <AppText variant="h1" tone="primary">
-            {formatINR(monthlyTotal)}
-          </AppText>
-          <AppText variant="small" tone="muted">
-            {active.length} active · reminders arrive one day before each due date
-          </AppText>
-        </Card>
+        <FadeIn>
+          <HeroSurface style={{ marginBottom: spacing.lg, padding: spacing.xl }}>
+            <AppText variant="overline" style={{ color: colors.onHeroMuted }}>
+              ESTIMATED MONTHLY COMMITMENTS
+            </AppText>
+            <AppText variant="figure" style={{ color: colors.onHero, marginTop: spacing.sm }}>
+              {formatINR(monthlyTotal)}
+            </AppText>
+            <AppText variant="small" style={{ color: colors.onHeroMuted, marginTop: 2 }}>
+              {active.length} active · reminders arrive one day before each due date
+            </AppText>
+          </HeroSurface>
+        </FadeIn>
       ) : null}
-      {data.map((r) => {
+      {data.map((r, index) => {
         const days = daysBetween(today, r.nextDueDate);
         const due = r.active && days <= 0;
         const soon = r.active && days > 0 && days <= 3;
         const kind = RECURRING_KINDS.find((k) => k.id === r.kind)!;
         return (
-          <Card key={r.id} style={{ marginBottom: spacing.md, opacity: r.active ? 1 : 0.65 }}>
-            <Pressable accessibilityRole="button" onPress={() => navigation.navigate('RecurringForm', { id: r.id })} style={styles.top}>
+          <FadeIn key={r.id} index={index + 1}>
+          <Card style={{ marginBottom: spacing.md, opacity: r.active ? 1 : 0.65 }}>
+            <PressableScale accessibilityRole="button" accessibilityLabel={`Edit ${r.title}, ${formatINR(r.amountPaise)}`} onPress={() => navigation.navigate('RecurringForm', { id: r.id })} scaleTo={pressScale.row} dimTo={0.7} style={styles.top}>
               <View style={[styles.kindIcon, { backgroundColor: colors.primarySoft }]}>
                 <Feather name={kind.icon as keyof typeof Feather.glyphMap} size={18} color={colors.primary} />
               </View>
@@ -82,9 +90,9 @@ export function RecurringListScreen({ navigation }: RootScreenProps<'RecurringLi
                   {kind.name} · {FREQUENCIES.find((f) => f.id === r.frequency)!.name} · {categoryLabel(r.categoryId, r.subcategoryId)}
                 </AppText>
               </View>
-              <AppText variant="bodyStrong">{formatINR(r.amountPaise)}</AppText>
-            </Pressable>
-            <View style={[styles.bottom, { borderTopColor: colors.border }]}>
+              <AppText variant="money">{formatINR(r.amountPaise)}</AppText>
+            </PressableScale>
+            <View style={[styles.bottom, { borderTopColor: colors.divider }]}>
               <View style={{ flex: 1 }}>
                 <AppText variant="small" style={{ color: !r.active ? colors.textMuted : due ? colors.danger : soon ? colors.warning : colors.textMuted, fontWeight: '600' }}>
                   {!r.active ? 'Paused' : due ? (days === 0 ? 'Due today' : `Overdue since ${formatDate(r.nextDueDate)}`) : `Due ${relativeDayLabel(r.nextDueDate, today)}`}
@@ -99,6 +107,7 @@ export function RecurringListScreen({ navigation }: RootScreenProps<'RecurringLi
               {r.active ? <Button title="Mark paid" compact icon="check" onPress={() => setPaying(r)} /> : null}
             </View>
           </Card>
+          </FadeIn>
         );
       })}
       {!data.length ? (
@@ -124,7 +133,8 @@ export function RecurringListScreen({ navigation }: RootScreenProps<'RecurringLi
             await recurringService.confirmPayment(db, user.id, paying.id, { paidDate, paymentMethod: method, amountPaise });
             await syncRecurringReminders(db, user.id);
             notifyDataChanged();
-            const alerts = await checkBudgetAlerts(db, user.id);
+            haptic.success();
+            const alerts = await checkSpendingAlerts(db, user.id);
             setPaying(null);
             if (alerts.length) Alert.alert(alerts[0].title, alerts[0].body);
           }}
@@ -146,7 +156,6 @@ function ConfirmPaymentModal({
   onSkip: () => Promise<void>;
   onConfirm: (date: string, method: PaymentMethod, amountPaise: number) => Promise<void>;
 }) {
-  const { colors } = useSignedIn().theme;
   const [date, setDate] = useState(todayKey());
   const [method, setMethod] = useState<PaymentMethod>('upi');
   const [amount, setAmount] = useState(paiseToInput(payment.amountPaise));
@@ -164,14 +173,12 @@ function ConfirmPaymentModal({
     }
   };
   return (
-    <Modal transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
-      <View style={[styles.backdrop, { backgroundColor: colors.overlay }]}>
-        <View style={[styles.sheet, { backgroundColor: colors.background }]}>
+    <Sheet onClose={onClose}>
           <AppText variant="h2">Mark {payment.title} as paid</AppText>
           <AppText variant="small" tone="muted" style={{ marginBottom: spacing.lg }}>
             Records an expense and moves the next due date forward. Use this only once the payment has actually been made.
           </AppText>
-          <TextField label="Amount paid" prefix="₹" keyboardType="decimal-pad" value={amount} onChangeText={setAmount} error={error} />
+          <TextField label="Amount paid" prefix="₹" size="large" keyboardType="decimal-pad" value={amount} onChangeText={setAmount} error={error} />
           <DateField label="Paid on" value={date} onChange={setDate} maximumDate={todayKey()} />
           <ChipGroup options={PAYMENT_METHODS} value={method} onChange={setMethod} />
           <View style={{ flexDirection: 'row', gap: spacing.md, marginTop: spacing.md }}>
@@ -202,9 +209,7 @@ function ConfirmPaymentModal({
               ])
             }
           />
-        </View>
-      </View>
-    </Modal>
+    </Sheet>
   );
 }
 
@@ -212,6 +217,4 @@ const styles = StyleSheet.create({
   top: { flexDirection: 'row', alignItems: 'center' },
   kindIcon: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   bottom: { flexDirection: 'row', alignItems: 'center', borderTopWidth: StyleSheet.hairlineWidth, marginTop: spacing.md, paddingTop: spacing.md },
-  backdrop: { flex: 1, justifyContent: 'flex-end' },
-  sheet: { borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, padding: spacing.xl, paddingBottom: spacing.xxxl },
 });

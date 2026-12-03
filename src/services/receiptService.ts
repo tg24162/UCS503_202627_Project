@@ -5,7 +5,7 @@ import { transactionRepository } from '../repositories/transactionRepository';
 import type { MerchantMapping, TransactionItem } from '../types/models';
 import { todayKey, type DateKey } from '../utils/dates';
 import type { Paise } from '../utils/money';
-import type { ParsedReceipt } from '../ocr/types';
+import type { Confidence, FieldEvidence, ParsedReceipt, ReceiptField } from '../ocr/types';
 import {
   categorizeItem,
   categorizeTitle,
@@ -20,6 +20,7 @@ import {
  *
  * Every field keeps its original auto-detected value next to the edited value so the
  * UI can mark user-corrected fields, and so corrections can be learned as mappings.
+ * Values the parser was not confident about (confidence "low") are left empty.
  */
 
 export interface DraftItem {
@@ -32,6 +33,9 @@ export interface DraftItem {
   subcategoryId: string | null;
   suggestion: CategorySuggestion | null; // null for items the user added
   detected: { name: string; amountPaise: Paise; categoryId: string; subcategoryId: string | null } | null;
+  /** OCR confidence of the line (null for items the user added) */
+  confidence: Confidence | null;
+  flags: string[];
 }
 
 export interface ReceiptDraft {
@@ -40,7 +44,11 @@ export interface ReceiptDraft {
   time: string | null;
   totalPaise: Paise | null;
   totalSource: ParsedReceipt['totalSource'];
+  /** offered to the user when no total could be filled (never applied automatically) */
+  suggestedTotalPaise: Paise | null;
   paymentMethod: PaymentMethod;
+  /** whether the payment method was read from the receipt */
+  paymentDetected: boolean;
   categoryId: string;
   subcategoryId: string | null;
   items: DraftItem[];
@@ -53,16 +61,66 @@ export interface ReceiptDraft {
   };
   subtotalPaise: Paise | null;
   taxPaise: Paise | null;
+  taxInclusive: boolean;
   discountPaise: Paise | null;
+  chargesPaise: Paise | null;
+  roundOffPaise: Paise | null;
+  fields: Record<ReceiptField, FieldEvidence>;
+  documentKind: ParsedReceipt['documentKind'];
   notes: string[];
 }
 
 let keySeq = 0;
 export const newItemKey = () => `item-${Date.now()}-${keySeq++}`;
 
-export function buildDraft(parsed: ParsedReceipt, mappings: MerchantMapping[], today: DateKey = todayKey()): ReceiptDraft {
+const simplify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+function editDistance(a: string, b: string): number {
+  const dp = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = dp[0];
+    dp[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const tmp = dp[j];
+      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = tmp;
+    }
+  }
+  return dp[b.length];
+}
+
+/**
+ * Matches an OCR'd store name against stores the user saved before, so a misread such
+ * as "Rominus Pizza Arnd Burger" becomes the name the user confirmed earlier. Only
+ * small differences (≤ 15% of the characters, at least 6 characters long) qualify.
+ */
+export function matchKnownMerchant(ocrName: string, known: string[]): string | null {
+  const a = simplify(ocrName);
+  if (a.length < 6) return null;
+  let best: { name: string; d: number } | null = null;
+  for (const k of known) {
+    const b = simplify(k);
+    if (!b) continue;
+    if (b === a) return k;
+    const d = editDistance(a, b);
+    if (d <= Math.max(1, Math.floor(Math.max(a.length, b.length) * 0.15)) && (!best || d < best.d)) best = { name: k, d };
+  }
+  return best?.name ?? null;
+}
+
+export function buildDraft(parsed: ParsedReceipt, mappings: MerchantMapping[], today: DateKey = todayKey(), knownMerchants: string[] = []): ReceiptDraft {
+  const fields = { ...parsed.fields };
+  let merchant = parsed.merchant;
+  if (merchant) {
+    const known = matchKnownMerchant(merchant, knownMerchants);
+    if (known) {
+      fields.merchant = { confidence: 'high', evidence: known === merchant ? 'Matches a store you saved before' : `Read as "${merchant}"; matched to a store you saved before`, validated: true };
+      merchant = known;
+    }
+  }
+
   const items: DraftItem[] = parsed.items.map((it) => {
-    const s = categorizeItem(it.name, { merchant: parsed.merchant, mappings });
+    const s = categorizeItem(it.name, { merchant, mappings });
     return {
       key: newItemKey(),
       name: it.name,
@@ -73,25 +131,29 @@ export function buildDraft(parsed: ParsedReceipt, mappings: MerchantMapping[], t
       subcategoryId: s.subcategoryId,
       suggestion: s,
       detected: { name: it.name, amountPaise: it.amountPaise, categoryId: s.categoryId, subcategoryId: s.subcategoryId },
+      confidence: it.confidence,
+      flags: it.flags,
     };
   });
 
   const fromItems = dominantCategory(items);
-  const fromMerchant = parsed.merchant ? categorizeTitle(parsed.merchant, mappings) : null;
+  const fromMerchant = merchant ? categorizeTitle(merchant, mappings) : null;
   const cat = fromItems ?? (fromMerchant ? { categoryId: fromMerchant.categoryId, subcategoryId: fromMerchant.subcategoryId } : { categoryId: 'miscellaneous', subcategoryId: null });
 
   return {
-    merchant: parsed.merchant ?? '',
+    merchant: merchant ?? '',
     date: parsed.date ?? today,
     time: parsed.time,
     totalPaise: parsed.totalPaise,
     totalSource: parsed.totalSource,
+    suggestedTotalPaise: parsed.suggestedTotalPaise,
     paymentMethod: parsed.paymentMethod ?? 'upi',
+    paymentDetected: parsed.paymentMethod !== null,
     categoryId: cat.categoryId,
     subcategoryId: cat.subcategoryId,
     items,
     detected: {
-      merchant: parsed.merchant,
+      merchant,
       date: parsed.date,
       totalPaise: parsed.totalPaise,
       categoryId: cat.categoryId,
@@ -99,7 +161,12 @@ export function buildDraft(parsed: ParsedReceipt, mappings: MerchantMapping[], t
     },
     subtotalPaise: parsed.subtotalPaise,
     taxPaise: parsed.taxPaise,
+    taxInclusive: parsed.taxInclusive,
     discountPaise: parsed.discountPaise,
+    chargesPaise: parsed.chargesPaise,
+    roundOffPaise: parsed.roundOffPaise,
+    fields,
+    documentKind: parsed.documentKind,
     notes: [...parsed.notes, ...(parsed.date ? [] : ['No date was found on the receipt; today\'s date is used.'])],
   };
 }
@@ -157,6 +224,7 @@ export async function saveDraft(db: Db, userId: number, d: ReceiptDraft, receipt
       subtotalPaise: d.subtotalPaise,
       taxPaise: d.taxPaise,
       discountPaise: d.discountPaise,
+      chargesPaise: d.chargesPaise,
       receiptImageUri,
     },
     items,

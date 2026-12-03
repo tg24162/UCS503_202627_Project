@@ -1,6 +1,8 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Animated, Easing, StyleSheet, useWindowDimensions, View } from 'react-native';
-import { lightPalette } from '../theme/theme';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+import { isReducedMotion } from '../theme/motion';
+import { FONT_FAMILY, lightPalette } from '../theme/theme';
 
 const NAME = 'PrudenceMoney';
 
@@ -18,16 +20,25 @@ const NAME = 'PrudenceMoney';
  */
 export function SplashAnimation({ onFinish }: { onFinish: () => void }) {
   const { width } = useWindowDimensions();
-  const spread = useRef(new Animated.Value(1)).current;
-  const letterOpacity = useRef(new Animated.Value(0)).current;
-  const accent = useRef(new Animated.Value(0)).current;
-  const fade = useRef(new Animated.Value(1)).current;
+  const [spread] = useState(() => new Animated.Value(1));
+  const [letterOpacity] = useState(() => new Animated.Value(0));
+  const [accent] = useState(() => new Animated.Value(0));
+  const [fade] = useState(() => new Animated.Value(1));
   const fontSize = Math.min(40, (width - 48) / 7.4);
   const letters = useMemo(() => NAME.split(''), []);
   const mid = (letters.length - 1) / 2;
   const spacingPx = fontSize * 0.95; // extra offset per letter at full spread
 
   useEffect(() => {
+    if (isReducedMotion()) {
+      // No movement: show the finished wordmark, hold briefly, then cross-fade out.
+      spread.setValue(0);
+      letterOpacity.setValue(1);
+      accent.setValue(1);
+      const calm = Animated.sequence([Animated.delay(700), Animated.timing(fade, { toValue: 0, duration: 250, useNativeDriver: true })]);
+      calm.start(({ finished }) => finished && onFinish());
+      return () => calm.stop();
+    }
     const anim = Animated.sequence([
       Animated.parallel([
         Animated.timing(letterOpacity, { toValue: 1, duration: 450, useNativeDriver: true }),
@@ -45,6 +56,15 @@ export function SplashAnimation({ onFinish }: { onFinish: () => void }) {
 
   return (
     <Animated.View style={[styles.root, { opacity: fade }]} accessibilityLabel="PrudenceMoney" accessible>
+      <Svg style={StyleSheet.absoluteFill} width="100%" height="100%">
+        <Defs>
+          <LinearGradient id="splash" x1="0" y1="0" x2="0.6" y2="1">
+            <Stop offset="0" stopColor={lightPalette.heroStart} />
+            <Stop offset="1" stopColor={lightPalette.heroEnd} />
+          </LinearGradient>
+        </Defs>
+        <Rect x="0" y="0" width="100%" height="100%" fill="url(#splash)" />
+      </Svg>
       <View style={styles.word}>
         {letters.map((ch, i) => {
           const offset = (i - mid) * spacingPx;
@@ -55,7 +75,7 @@ export function SplashAnimation({ onFinish }: { onFinish: () => void }) {
                 styles.letter,
                 {
                   fontSize,
-                  color: i >= 8 ? '#CFE3D8' : '#FFFFFF', // "Money" in a lighter tint
+                  color: i >= 8 ? lightPalette.onHeroMuted : lightPalette.onHero, // "Money" in a lighter tint
                   opacity: letterOpacity,
                   transform: [
                     { translateX: spread.interpolate({ inputRange: [0, 1], outputRange: [0, offset] }) },
@@ -88,9 +108,9 @@ export function SplashAnimation({ onFinish }: { onFinish: () => void }) {
 }
 
 const styles = StyleSheet.create({
-  root: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: lightPalette.primary, alignItems: 'center', justifyContent: 'center' },
+  root: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#1F4D3F', alignItems: 'center', justifyContent: 'center' },
   word: { flexDirection: 'row' },
-  letter: { fontWeight: '700', letterSpacing: 0.2 },
-  rule: { width: 48, height: 3, borderRadius: 2, backgroundColor: '#C9A86A', marginTop: 18 },
-  tagline: { color: '#CFE3D8', fontSize: 14, letterSpacing: 2, marginTop: 14, textTransform: 'uppercase' },
+  letter: { fontFamily: FONT_FAMILY, fontWeight: '700', letterSpacing: -0.4 },
+  rule: { width: 48, height: 3, borderRadius: 2, backgroundColor: '#C9A86A', marginTop: 18 }, // brass accent
+  tagline: { fontFamily: FONT_FAMILY, fontWeight: '500', color: lightPalette.onHeroMuted, fontSize: 13, letterSpacing: 2.4, marginTop: 14, textTransform: 'uppercase' },
 });

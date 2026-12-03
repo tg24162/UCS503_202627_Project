@@ -1,0 +1,12 @@
+{
+  "name": "prudencemoney-categorizer-proxy",
+  "private": true,
+  "type": "module",
+  "description": "Optional server that holds the LLM key so the app bundle never does.",
+  "scripts": {
+    "start": "node categorizer-proxy.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "*"
+  }
+}
